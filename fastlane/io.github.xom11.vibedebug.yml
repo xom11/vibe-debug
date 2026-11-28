@@ -16,9 +16,9 @@ Binaries:
   https://github.com/xom11/vibe-debug/releases/download/v%v/vibe-debug-%v.apk
 
 Builds:
-  - versionName: 2.3.1
-    versionCode: 11
-    commit: c0efabda34ad2b3c720eb571689ee208320bee27
+  - versionName: 2.3.2
+    versionCode: 12
+    commit: 028bf768b1a6e9703bd2613de3425365ec3f9c46
     subdir: app
     gradle:
       - yes
@@ -27,5 +27,5 @@ AllowedAPKSigningKeys: ec31e1dd2bbbe1d88d7bd8e3778d0323dd9e24e865ec74ab8f94da631
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
-CurrentVersion: 2.3.1
-CurrentVersionCode: 11
+CurrentVersion: 2.3.2
+CurrentVersionCode: 12
