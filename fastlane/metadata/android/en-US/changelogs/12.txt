@@ -1,0 +1,4 @@
+• Fixed auto-disable when warm-resuming background banking apps without swiping away (50ms adaptive watcher, Android 15+ UsageEventsQuery, ACTIVITY_STOPPED & same-app re-entry)
+• Added a 1-tap Restore action on the watcher notification and kept pause state when Auto-restore is off
+• Tap any protected app row in 1-Tap Mode to clean-launch it immediately
+• Eliminated periodic 24h UsageStats disk scans on OxygenOS / Android 15–16

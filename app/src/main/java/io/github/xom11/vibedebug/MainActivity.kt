@@ -460,9 +460,6 @@ class MainActivity : ComponentActivity() {
                     onAutoRestoreOnExitChanged = { enabled ->
                         autoRestoreOnExit = enabled
                         preferences.autoRestoreOnExit = enabled
-                        if (!enabled) {
-                            preferences.clearRuleHold()
-                        }
                         AppWatcherService.sync(applicationContext)
                     },
                     onOpenUsageAccessSettings = {

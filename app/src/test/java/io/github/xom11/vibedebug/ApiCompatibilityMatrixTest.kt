@@ -19,6 +19,8 @@ import io.github.xom11.vibedebug.data.AppPreferences
 import io.github.xom11.vibedebug.data.AutoOffManager
 import io.github.xom11.vibedebug.data.DevSettingsController
 import io.github.xom11.vibedebug.navigation.SettingsIntents
+import io.github.xom11.vibedebug.rules.AppRuleEngine
+import io.github.xom11.vibedebug.rules.AndroidForegroundAppDetector
 import io.github.xom11.vibedebug.rules.AppWatcherService
 import io.github.xom11.vibedebug.rules.BootCompletedReceiver
 import io.github.xom11.vibedebug.shortcut.QuickSurfaceHelper
@@ -130,5 +132,16 @@ class ApiCompatibilityMatrixTest {
 
         assertFalse(AppWatcherService.shouldRun(context))
         BootCompletedReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+    }
+
+    @Test
+    fun `foreground detector queries usage events safely across API 26 to 35`() {
+        val detector = AndroidForegroundAppDetector(context)
+        val snapshot = detector.queryForegroundEvents(
+            fromMs = 0L,
+            toMs = System.currentTimeMillis(),
+            transientPackages = AppRuleEngine.TRANSIENT_PACKAGES,
+        )
+        assertNotNull(snapshot)
     }
 }

@@ -1,0 +1,4 @@
+• Sửa lỗi tự tắt gỡ lỗi khi mở lại app ngân hàng chạy nền không cần vuốt xoá (poll 50ms, UsageEventsQuery, bắt ACTIVITY_STOPPED)
+• Thêm nút Bật lại 1 chạm ngay trên thông báo khi tắt Tự bật lại khi thoát app
+• Chạm trực tiếp app trong danh sách bảo vệ để mở sạch không độ trễ
+• Tối ưu kiểm tra quyền sử dụng trong RAM trên OxygenOS / Android 15–16

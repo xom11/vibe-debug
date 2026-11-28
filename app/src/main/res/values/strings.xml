@@ -189,7 +189,8 @@
     <string name="auto_rules_sub_need_usage">Needs Usage Access permission to detect foreground apps.</string>
     <string name="auto_rules_sub_active">Active · Pauses automatically while the screen is off.</string>
     <string name="auto_restore_title">Restore after leaving app</string>
-    <string name="auto_restore_subtitle">Turns debugging back on ~8s after leaving (grace window for OTP).</string>
+    <string name="auto_restore_subtitle">Turns debugging back on ~8s after leaving. Turn off if background banking apps block re-entry without swiping away.</string>
+    <string name="auto_restore_subtitle_off">Keeps debugging off so returning from recents works · Tap Restore on the notification when done.</string>
     <string name="usage_access_title">Usage Access permission</string>
     <string name="usage_access_grant">Grant</string>
     <string name="usage_dialog_title">Allow Usage Access</string>
@@ -205,7 +206,8 @@
     <string name="watcher_notif_watching_body">Debugging turns off automatically when opened.</string>
     <string name="watcher_notif_holding_title">Debugging paused for %s</string>
     <string name="watcher_notif_holding_restore_body">Will restore shortly after you leave the app.</string>
-    <string name="watcher_notif_holding_stay_off_body">Debugging stays off while this app is active.</string>
+    <string name="watcher_notif_holding_stay_off_body">Kept off for smooth re-entry · Tap Restore when done.</string>
+    <string name="watcher_notif_action_restore">Restore</string>
     <string name="watcher_notif_action_stop">Stop</string>
 
     <string name="dialog_pick_app_title">Choose protected apps</string>

@@ -244,7 +244,7 @@ object SafeLaunchHelper {
             autoOffManager = AutoOffManager(appContext, prefs),
             onSurfaceSync = { QuickSurfaceHelper.syncAllSurfaces(appContext) },
         )
-        val recordHold = prefs.autoAppRulesEnabled && prefs.autoRestoreOnExit && detector.hasUsageAccess()
+        val recordHold = prefs.autoAppRulesEnabled && detector.hasUsageAccess()
         engine.applyRuleForPackage(packageName, AppRuleMode.DEV_OFF, recordHold = recordHold)
         AppWatcherService.onSafeLaunch(packageName)
         AppWatcherService.sync(appContext)

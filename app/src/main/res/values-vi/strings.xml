@@ -189,7 +189,8 @@
     <string name="auto_rules_sub_need_usage">Cần cấp quyền Truy cập dữ liệu sử dụng để nhận biết app đang mở.</string>
     <string name="auto_rules_sub_active">Đang bật · Tự nghỉ hoàn toàn khi tắt màn hình.</string>
     <string name="auto_restore_title">Tự bật lại khi thoát app</string>
-    <string name="auto_restore_subtitle">Khôi phục gỡ lỗi sau ~8 giây khi thoát (tránh ngắt lúc lấy OTP).</string>
+    <string name="auto_restore_subtitle">Tự bật lại sau ~8 giây khi thoát. Tắt mục này nếu app ngân hàng chạy nền bị chặn khi vào lại.</string>
+    <string name="auto_restore_subtitle_off">Giữ tắt để vào lại app nền không cần vuốt tắt · Bấm Bật lại trên thông báo khi dùng xong.</string>
     <string name="usage_access_title">Quyền Truy cập dữ liệu sử dụng</string>
     <string name="usage_access_grant">Cấp quyền</string>
     <string name="usage_dialog_title">Cấp quyền Truy cập dữ liệu sử dụng</string>
@@ -204,7 +205,8 @@
     <string name="watcher_notif_watching_body">Sẽ tự tắt gỡ lỗi khi bạn mở app đã chọn.</string>
     <string name="watcher_notif_holding_title">Đã tạm tắt gỡ lỗi cho %s</string>
     <string name="watcher_notif_holding_restore_body">Sẽ tự bật lại sau khi bạn thoát ứng dụng.</string>
-    <string name="watcher_notif_holding_stay_off_body">Gỡ lỗi đang tắt trong lúc bạn dùng ứng dụng này.</string>
+    <string name="watcher_notif_holding_stay_off_body">Đang giữ tắt để vào lại mượt · Bấm Bật lại khi dùng xong.</string>
+    <string name="watcher_notif_action_restore">Bật lại</string>
     <string name="watcher_notif_action_stop">Dừng</string>
 
     <string name="dialog_pick_app_title">Chọn ứng dụng cần bảo vệ</string>

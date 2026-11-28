@@ -20,11 +20,13 @@ import io.github.xom11.vibedebug.data.SettingsGateway
 import io.github.xom11.vibedebug.rules.AppRuleEngine
 import io.github.xom11.vibedebug.rules.AppWatcherService
 import io.github.xom11.vibedebug.rules.ForegroundAppDetector
+import io.github.xom11.vibedebug.rules.ForegroundEventsSnapshot
 import io.github.xom11.vibedebug.shortcut.SafeLaunchHelper
 import io.github.xom11.vibedebug.shortcut.SafeLaunchResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -86,25 +88,69 @@ class AppRuleEngineTest {
         var usageAccess: Boolean = true,
         var screenInteractive: Boolean = true,
     ) : ForegroundAppDetector {
-        val eventTimeline = mutableListOf<Pair<Long, String>>()
+        private data class FakeEvent(
+            val ts: Long,
+            val packageName: String,
+            val className: String?,
+            val isStopped: Boolean,
+        )
 
-        fun emit(timestampMs: Long, packageName: String) {
-            eventTimeline += timestampMs to packageName
+        private val eventTimeline = mutableListOf<FakeEvent>()
+
+        fun emit(timestampMs: Long, packageName: String, className: String? = null) {
+            eventTimeline += FakeEvent(timestampMs, packageName, className, isStopped = false)
+        }
+
+        fun emitStopped(timestampMs: Long, packageName: String, className: String? = null) {
+            eventTimeline += FakeEvent(timestampMs, packageName, className, isStopped = true)
         }
 
         override fun hasUsageAccess(): Boolean = usageAccess
 
         override fun isScreenInteractive(): Boolean = screenInteractive
 
-        override fun queryLatestForegroundPackage(
+        override fun queryForegroundEvents(
             fromMs: Long,
             toMs: Long,
             transientPackages: Set<String>
-        ): Pair<String?, Long> {
-            val windowEvents = eventTimeline.filter { (ts, _) -> ts in fromMs..toMs }
-            val maxTs = windowEvents.maxOfOrNull { it.first } ?: 0L
-            val latest = windowEvents.lastOrNull { (_, pkg) -> pkg !in transientPackages }?.second
-            return latest to maxTs
+        ): ForegroundEventsSnapshot {
+            val windowEvents = eventTimeline.filter { it.ts in fromMs..toMs }
+            val maxEventTs = windowEvents.maxOfOrNull { it.ts } ?: 0L
+            var latestResumedPackage: String? = null
+            var latestResumedClassName: String? = null
+            var latestResumedAtMs = 0L
+            var latestStoppedPackage: String? = null
+            var latestStoppedClassName: String? = null
+            var latestStoppedAtMs = 0L
+            var transientResumedAtMs = 0L
+
+            for (ev in windowEvents) {
+                if (!ev.isStopped) {
+                    if (ev.packageName in transientPackages) {
+                        if (ev.ts > transientResumedAtMs) {
+                            transientResumedAtMs = ev.ts
+                        }
+                    } else if (ev.ts >= latestResumedAtMs) {
+                        latestResumedPackage = ev.packageName
+                        latestResumedClassName = ev.className
+                        latestResumedAtMs = ev.ts
+                    }
+                } else if (ev.packageName !in transientPackages && ev.ts >= latestStoppedAtMs) {
+                    latestStoppedPackage = ev.packageName
+                    latestStoppedClassName = ev.className
+                    latestStoppedAtMs = ev.ts
+                }
+            }
+            return ForegroundEventsSnapshot(
+                latestResumedPackage = latestResumedPackage,
+                latestResumedClassName = latestResumedClassName,
+                latestResumedAtMs = latestResumedAtMs,
+                latestStoppedPackage = latestStoppedPackage,
+                latestStoppedClassName = latestStoppedClassName,
+                latestStoppedAtMs = latestStoppedAtMs,
+                transientResumedAtMs = transientResumedAtMs,
+                maxEventTs = maxEventTs,
+            )
         }
     }
 
@@ -249,7 +295,7 @@ class AppRuleEngineTest {
     }
 
     @Test
-    fun `autoRestoreOnExit false disables debugging without restoring on exit`() {
+    fun `autoRestoreOnExit false keeps hold for manual notification restore without auto-restoring on exit`() {
         val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = true)
         val controller = DevSettingsController(gateway)
         val detector = FakeForegroundDetector()
@@ -262,13 +308,31 @@ class AppRuleEngineTest {
         detector.emit(500_000L, "com.vietinbank.ipay")
         engine.poll(nowMs = 500_100L)
         assertFalse(gateway.devOptions)
-        assertEquals("", prefs.heldRulePackage)
+        assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+        assertTrue(prefs.heldDevOptions && prefs.heldUsbDebug && prefs.heldWirelessDebug)
 
         detector.emit(502_000L, "com.android.launcher")
         engine.poll(nowMs = 502_100L)
         engine.poll(nowMs = 515_000L)
         assertFalse(gateway.devOptions)
         assertFalse(gateway.adb)
+        assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+
+        // Tapping Restore in notification restores saved flags and clears the hold.
+        assertTrue(engine.restoreHeldState())
+        assertTrue(gateway.devOptions)
+        assertTrue(gateway.adb)
+        assertTrue(gateway.wirelessAdb)
+        assertEquals("", prefs.heldRulePackage)
+
+        // Stopping the watcher while autoRestoreOnExit is false clears hold without restoring.
+        detector.emit(520_000L, "com.vietinbank.ipay")
+        engine.poll(nowMs = 520_100L)
+        assertFalse(gateway.devOptions)
+        assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+        engine.releaseHoldOnStop()
+        assertFalse(gateway.devOptions)
+        assertEquals("", prefs.heldRulePackage)
     }
 
     @Test
@@ -499,6 +563,8 @@ class AppRuleEngineTest {
             "com.vivo.permissionmanager",
             "com.vivo.fingerprintui",
             "com.oplus.biometrics",
+            "com.oplus.securepay",
+            "com.coloros.securepay",
             "com.samsung.android.samsungpass",
         ).forEachIndexed { idx, pkg ->
             val ts = 601_000L + idx * 3_000L
@@ -557,6 +623,240 @@ class AppRuleEngineTest {
             .startCommand(0, 1)
         try {
             assertEquals("com.vietinbank.ipay", serviceController.get().engine.currentForegroundPackage())
+        } finally {
+            serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun `warm re-entry into same package with newer ACTIVITY_RESUMED timestamp re-applies DEV_OFF`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = true
+
+        // Initial launch of banking app.
+        detector.emit(100_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 100_100L)
+        assertFalse(gateway.devOptions)
+        assertFalse(gateway.adb)
+        assertEquals("com.vietinbank.ipay", engine.currentForegroundPackage())
+
+        // User exited without launcher ACTIVITY_RESUMED being captured and debugging was turned back ON.
+        gateway.devOptions = true
+        gateway.adb = true
+        engine.onExternalSettingsChanged()
+
+        // Same package warm-resumes from Recents with a fresh ACTIVITY_RESUMED timestamp.
+        detector.emit(105_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 105_100L)
+        assertFalse(gateway.devOptions)
+        assertFalse(gateway.adb)
+        assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+    }
+
+    @Test
+    fun `exit detected via class-matched ACTIVITY_STOPPED starts restore and triggers cleanly on warm resume`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = true
+
+        detector.emit(100_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 100_100L)
+        assertFalse(gateway.devOptions)
+
+        // User leaves banking app without launcher ACTIVITY_RESUMED event; only ACTIVITY_STOPPED arrives.
+        detector.emitStopped(104_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 104_100L)
+        assertNull(engine.currentForegroundPackage())
+        assertFalse(gateway.devOptions)
+
+        // After 8s grace window, debugging restores cleanly.
+        engine.poll(nowMs = 112_200L)
+        assertTrue(gateway.devOptions)
+        assertTrue(gateway.adb)
+
+        // Warm resuming the banking app from Recents re-disables debugging immediately.
+        detector.emit(113_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 113_100L)
+        assertFalse(gateway.devOptions)
+        assertFalse(gateway.adb)
+    }
+
+    @Test
+    fun `internal SplashActivity to MainActivity transition does not trigger exit or restore`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = true
+
+        detector.emit(100_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.SplashActivity")
+        engine.poll(nowMs = 100_100L)
+        assertFalse(gateway.devOptions)
+
+        detector.emit(100_500L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 100_600L)
+
+        // SplashActivity finishes and stops while MainActivity stays foregrounded.
+        detector.emitStopped(101_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.SplashActivity")
+        engine.poll(nowMs = 101_100L)
+        engine.poll(nowMs = 115_000L)
+
+        assertEquals("com.vietinbank.ipay", engine.currentForegroundPackage())
+        assertFalse(gateway.devOptions)
+        assertFalse(gateway.adb)
+    }
+
+    @Test
+    fun `transient overlay with ACTIVITY_STOPPED does not clear foreground or trigger restore`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = true
+
+        detector.emit(100_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 100_100L)
+        assertFalse(gateway.devOptions)
+
+        // OxygenOS payment shield / permission dialog pauses & stops MainActivity.
+        detector.emit(101_000L, "com.oplus.securepay")
+        detector.emitStopped(101_100L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 101_200L)
+        engine.poll(nowMs = 115_000L)
+        assertEquals("com.vietinbank.ipay", engine.currentForegroundPackage())
+        assertFalse(gateway.devOptions)
+
+        // Also cover case where ACTIVITY_STOPPED precedes transient overlay within grace window in same poll.
+        detector.emit(120_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 120_100L)
+        detector.emitStopped(121_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        detector.emit(121_200L, "com.coloros.securepay")
+        engine.poll(nowMs = 121_300L)
+        engine.poll(nowMs = 135_000L)
+        assertEquals("com.vietinbank.ipay", engine.currentForegroundPackage())
+        assertFalse(gateway.devOptions)
+    }
+
+    @Test
+    fun `nextPollDelayMs adapts between fast armed holding and idle modes`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = false
+
+        // Armed & debug ON outside protected app -> 50ms fast polling.
+        detector.emit(100_000L, "com.android.launcher")
+        engine.poll(nowMs = 100_100L)
+        assertEquals(AppRuleEngine.FAST_POLL_INTERVAL_MS, engine.nextPollDelayMs())
+
+        // Inside protected app holding state & debug OFF -> 250ms holding polling.
+        detector.emit(101_000L, "com.vietinbank.ipay")
+        engine.poll(nowMs = 101_100L)
+        assertEquals(AppRuleEngine.HOLDING_POLL_INTERVAL_MS, engine.nextPollDelayMs())
+
+        // Idle: debug OFF & no hold -> 500ms idle polling.
+        val idleGateway = FakeSettingsGateway(devOptions = false, adb = false, wirelessAdb = false)
+        val idleEngine = AppRuleEngine(prefs, DevSettingsController(idleGateway), detector)
+        prefs.clearRuleHold()
+        detector.emit(102_000L, "com.android.launcher")
+        idleEngine.poll(nowMs = 102_100L)
+        assertEquals(AppRuleEngine.IDLE_POLL_INTERVAL_MS, idleEngine.nextPollDelayMs())
+    }
+
+    @Test
+    fun `onExternalSettingsChanged clears stale hold and resumes fast polling when debugging turns back ON`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = false
+
+        detector.emit(100_000L, "com.vietinbank.ipay")
+        engine.poll(nowMs = 100_100L)
+        detector.emit(102_000L, "com.android.launcher")
+        engine.poll(nowMs = 102_100L)
+        assertEquals(AppRuleEngine.HOLDING_POLL_INTERVAL_MS, engine.nextPollDelayMs())
+        assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+
+        // User turns debugging back on via Quick Settings / Vibe Debug UI.
+        gateway.devOptions = true
+        gateway.adb = true
+        assertTrue(engine.onExternalSettingsChanged())
+        assertEquals("", prefs.heldRulePackage)
+        assertEquals(AppRuleEngine.FAST_POLL_INTERVAL_MS, engine.nextPollDelayMs())
+    }
+
+    @Test
+    fun `AppWatcherService shows Restore action while holding and restores flags on ACTION_RESTORE_NOW`() {
+        val app = context as Application
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.WRITE_SECURE_SETTINGS,
+            Manifest.permission.PACKAGE_USAGE_STATS,
+        )
+        val appOps = context.getSystemService(AppOpsManager::class.java)
+        Shadows.shadowOf(appOps).setMode(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName,
+            AppOpsManager.MODE_ALLOWED,
+        )
+
+        Settings.Global.putInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0)
+        Settings.Global.putInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0)
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = false
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.saveRuleHold("com.vietinbank.ipay", dev = true, usb = true, wifi = false)
+
+        val serviceController = Robolectric.buildService(AppWatcherService::class.java)
+            .create()
+            .startCommand(0, 1)
+        try {
+            val service = serviceController.get()
+            val notifManager = context.getSystemService(NotificationManager::class.java)
+            val initialNotif = Shadows.shadowOf(service).lastForegroundNotification
+                ?: Shadows.shadowOf(notifManager).getNotification(AppWatcherService.NOTIFICATION_ID)
+            assertNotNull(initialNotif)
+            val restoreLabel = context.getString(R.string.watcher_notif_action_restore)
+            assertTrue(initialNotif!!.actions.any { it.title?.toString() == restoreLabel })
+
+            val restoreIntent = Intent(context, AppWatcherService::class.java).apply {
+                action = AppWatcherService.ACTION_RESTORE_NOW
+            }
+            service.onStartCommand(restoreIntent, 0, 2)
+
+            assertEquals(1, Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0))
+            assertEquals(1, Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0))
+            assertEquals("", prefs.heldRulePackage)
+            assertFalse(Shadows.shadowOf(service).isStoppedBySelf)
+
+            val updatedNotif = Shadows.shadowOf(notifManager).getNotification(AppWatcherService.NOTIFICATION_ID)
+            assertNotNull(updatedNotif)
+            assertFalse(updatedNotif!!.actions.any { it.title?.toString() == restoreLabel })
         } finally {
             serviceController.destroy()
         }

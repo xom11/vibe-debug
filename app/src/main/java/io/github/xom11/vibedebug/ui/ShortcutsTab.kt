@@ -83,6 +83,7 @@ import io.github.xom11.vibedebug.shortcut.LaunchableApp
 import io.github.xom11.vibedebug.shortcut.QuickSurfaceState
 import io.github.xom11.vibedebug.shortcut.QuickTileType
 import io.github.xom11.vibedebug.shortcut.SafeLaunchHelper
+import io.github.xom11.vibedebug.shortcut.SafeLaunchResult
 import io.github.xom11.vibedebug.shortcut.TileAddOutcome
 import io.github.xom11.vibedebug.ui.theme.AppTheme
 import io.github.xom11.vibedebug.ui.theme.MonoFont
@@ -344,10 +345,28 @@ fun ShortcutsTab(
                         safeLaunchPackages = safeLaunchPackages,
                         discoveredByPkg = discoveredByPkg,
                         expanded = expandAllSavedApps,
+                        canCleanLaunch = canUseAutoRules,
                         onToggleExpand = { expandAllSavedApps = !expandAllSavedApps },
                         onOpenAddPicker = {
                             initialPickerFilter = AppPickerFilter.ALL
                             showAppPicker = true
+                        },
+                        onLaunchPackage = { pkg, label ->
+                            when (SafeLaunchHelper.launchSafely(context, pkg)) {
+                                SafeLaunchResult.LaunchedClean -> {
+                                    context.showToast(resources.getString(R.string.safe_launch_toast_clean, label))
+                                    onRefreshState()
+                                }
+                                SafeLaunchResult.NeedsPermission -> {
+                                    onShowSnackbar(resources.getString(R.string.safe_launch_toast_need_perm))
+                                }
+                                SafeLaunchResult.BlockedByPolicy -> {
+                                    onShowSnackbar(resources.getString(R.string.safe_launch_toast_blocked))
+                                }
+                                SafeLaunchResult.AppNotFound -> {
+                                    onShowSnackbar(resources.getString(R.string.safe_launch_toast_not_found))
+                                }
+                            }
                         },
                         onRemovePackage = { pkg, label ->
                             onRemoveSafeLaunchPackage(pkg)
@@ -782,7 +801,10 @@ private fun AutoAppRulesCard(
                     checked = autoRestoreOnExit,
                     onChange = onToggleAutoRestore,
                     modifier = Modifier.testTag("row_auto_restore_switch"),
-                    sub = stringResource(R.string.auto_restore_subtitle),
+                    sub = stringResource(
+                        if (autoRestoreOnExit) R.string.auto_restore_subtitle
+                        else R.string.auto_restore_subtitle_off
+                    ),
                 )
             }
         }
@@ -904,8 +926,10 @@ private fun ProtectedAppsCard(
     safeLaunchPackages: List<String>,
     discoveredByPkg: Map<String, LaunchableApp>,
     expanded: Boolean,
+    canCleanLaunch: Boolean = false,
     onToggleExpand: () -> Unit,
     onOpenAddPicker: () -> Unit,
+    onLaunchPackage: (packageName: String, label: String) -> Unit = { _, _ -> },
     onRemovePackage: (packageName: String, label: String) -> Unit,
     onClearAll: () -> Unit,
 ) {
@@ -959,6 +983,8 @@ private fun ProtectedAppsCard(
             ProtectedAppRow(
                 packageName = pkg,
                 detectedSdk = discoveredByPkg[pkg]?.analysis?.detectedSdks?.firstOrNull(),
+                canCleanLaunch = canCleanLaunch,
+                onLaunch = { label -> onLaunchPackage(pkg, label) },
                 onRemove = { label -> onRemovePackage(pkg, label) },
             )
         }
@@ -1018,6 +1044,8 @@ private fun ProtectedAppsCard(
 private fun ProtectedAppRow(
     packageName: String,
     detectedSdk: String?,
+    canCleanLaunch: Boolean = false,
+    onLaunch: (label: String) -> Unit = {},
     onRemove: (label: String) -> Unit,
 ) {
     val palette = AppTheme.palette
@@ -1032,11 +1060,21 @@ private fun ProtectedAppRow(
     val label = appMeta.first
     val iconBitmap = appMeta.second
     val metaLine = if (detectedSdk != null) "$packageName · $detectedSdk" else packageName
+    val rowClickModifier = if (canCleanLaunch) {
+        Modifier.clickable(
+            onClickLabel = stringResource(R.string.safe_launch_shortcut_long, label),
+            role = Role.Button,
+            onClick = { onLaunch(label) },
+        )
+    } else {
+        Modifier
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("card_safe_launch_$packageName")
+            .then(rowClickModifier)
             .heightIn(min = 52.dp)
             .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

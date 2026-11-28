@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -35,6 +36,7 @@ import io.github.xom11.vibedebug.shortcut.SafeLaunchHelper
 class AppWatcherService : Service() {
 
     private lateinit var prefs: AppPreferences
+    private lateinit var gateway: AndroidSettingsGateway
     private lateinit var controller: DevSettingsController
     private lateinit var detector: AndroidForegroundAppDetector
     internal lateinit var engine: AppRuleEngine
@@ -42,6 +44,7 @@ class AppWatcherService : Service() {
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
     private var screenReceiver: BroadcastReceiver? = null
+    private var settingsObserver: ContentObserver? = null
     private var lastNotificationSignature: String? = null
     @Volatile
     private var destroyed = false
@@ -56,7 +59,7 @@ class AppWatcherService : Service() {
                 return
             }
             if (!destroyed && detector.isScreenInteractive()) {
-                workerHandler?.postDelayed(this, AppRuleEngine.POLL_INTERVAL_MS)
+                workerHandler?.postDelayed(this, engine.nextPollDelayMs())
             }
         }
     }
@@ -66,7 +69,8 @@ class AppWatcherService : Service() {
         destroyed = false
         val appContext = applicationContext
         prefs = AppPreferences(appContext)
-        controller = DevSettingsController(AndroidSettingsGateway(appContext))
+        gateway = AndroidSettingsGateway(appContext)
+        controller = DevSettingsController(gateway)
         detector = AndroidForegroundAppDetector(appContext)
         engine = AppRuleEngine(
             prefs = prefs,
@@ -90,10 +94,23 @@ class AppWatcherService : Service() {
             engine.markLaunchedFromUi(pendingPkg, pendingAt)
         }
 
-        workerThread = HandlerThread("VibeDebugAppWatcher", Process.THREAD_PRIORITY_BACKGROUND).apply {
+        workerThread = HandlerThread("VibeDebugAppWatcher", Process.THREAD_PRIORITY_MORE_FAVORABLE).apply {
             start()
             workerHandler = Handler(looper)
         }
+
+        val observer = object : ContentObserver(workerHandler) {
+            override fun onChange(selfChange: Boolean) {
+                if (destroyed) return
+                val debugOn = engine.onExternalSettingsChanged()
+                updateNotificationIfNeeded()
+                if (debugOn && detector.isScreenInteractive()) {
+                    scheduleImmediatePoll()
+                }
+            }
+        }
+        gateway.registerObserver(observer)
+        settingsObserver = observer
 
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent?) {
@@ -102,6 +119,7 @@ class AppWatcherService : Service() {
                         workerHandler?.removeCallbacks(pollRunnable)
                     }
                     Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                        engine.invalidatePermissionCache()
                         scheduleImmediatePoll()
                     }
                 }
@@ -132,11 +150,24 @@ class AppWatcherService : Service() {
             return START_NOT_STICKY
         }
 
+        if (intent?.action == ACTION_RESTORE_NOW) {
+            engine.restoreHeldState()
+            updateNotificationIfNeeded()
+            if (!shouldRun(applicationContext)) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            engine.invalidatePermissionCache()
+            scheduleImmediatePoll()
+            return START_STICKY
+        }
+
         if (!shouldRun(applicationContext)) {
             stopSelf()
             return START_NOT_STICKY
         }
 
+        engine.invalidatePermissionCache()
         scheduleImmediatePoll()
         return START_STICKY
     }
@@ -146,6 +177,10 @@ class AppWatcherService : Service() {
         if (activeInstance === this) {
             activeInstance = null
         }
+        settingsObserver?.let { observer ->
+            gateway.unregisterObserver(observer)
+        }
+        settingsObserver = null
         workerHandler?.removeCallbacksAndMessages(null)
         workerThread?.quitSafely()
         workerThread = null
@@ -250,7 +285,7 @@ class AppWatcherService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_qs_usb_debug)
             .setContentTitle(title)
             .setContentText(body)
@@ -260,12 +295,28 @@ class AppWatcherService : Service() {
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+
+        if (prefs.heldRulePackage.isNotEmpty()) {
+            val restoreIntent = Intent(applicationContext, AppWatcherService::class.java).apply {
+                action = ACTION_RESTORE_NOW
+            }
+            val restorePendingIntent = PendingIntent.getService(
+                this,
+                2,
+                restoreIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, getString(R.string.watcher_notif_action_restore), restorePendingIntent)
+        }
+
+        return builder
             .addAction(0, getString(R.string.watcher_notif_action_stop), stopPendingIntent)
             .build()
     }
 
     companion object {
         const val ACTION_STOP_WATCHER = "io.github.xom11.vibedebug.ACTION_STOP_WATCHER"
+        const val ACTION_RESTORE_NOW = "io.github.xom11.vibedebug.ACTION_RESTORE_NOW"
         const val NOTIFICATION_CHANNEL_ID = "vibe_debug_app_rules"
         const val NOTIFICATION_ID = 2001
 
