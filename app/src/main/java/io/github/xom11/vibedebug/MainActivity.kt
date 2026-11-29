@@ -315,6 +315,7 @@ class MainActivity : ComponentActivity() {
                 }
                 hasUsageAccess = foregroundDetector.hasUsageAccess()
                 AppWatcherService.sync(applicationContext)
+                QuickSurfaceHelper.syncAllSurfaces(applicationContext)
                 if (autoAppRulesEnabled) {
                     maybeRequestPostNotifications(hasUsageAccess)
                 }
@@ -433,6 +434,7 @@ class MainActivity : ComponentActivity() {
                             refreshLiveState()
                         }
                         AppWatcherService.sync(applicationContext)
+                        QuickSurfaceHelper.syncAllSurfaces(applicationContext)
                     },
                     onClearSafeLaunchPackages = {
                         preferences.clearSafeLaunchPackages()
@@ -448,6 +450,7 @@ class MainActivity : ComponentActivity() {
                             refreshLiveState()
                         }
                         AppWatcherService.sync(applicationContext)
+                        QuickSurfaceHelper.syncAllSurfaces(applicationContext)
                     },
                     onAutoAppRulesEnabledChanged = { enabled ->
                         autoAppRulesEnabled = enabled
@@ -463,6 +466,7 @@ class MainActivity : ComponentActivity() {
                             refreshLiveState()
                         }
                         AppWatcherService.sync(applicationContext)
+                        QuickSurfaceHelper.syncAllSurfaces(applicationContext)
                         if (enabled) {
                             maybeRequestPostNotifications(hasUsageAccess)
                         }

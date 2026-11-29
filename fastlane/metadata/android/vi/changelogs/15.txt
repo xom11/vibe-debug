@@ -1,0 +1,4 @@
+• Widget màn hình chính khi kéo to (4×2 / 4×3) hiển thị thêm 2 nút Giữ sáng và Bảo vệ app ngay dưới USB & Wi-Fi
+• Các cỡ widget nhỏ (1×1 → 2×2) giữ nguyên gọn nhẹ chỉ gồm USB & Wi-Fi
+• Tự đồng bộ trạng thái widget ngay khi bật/tắt Bảo vệ app hoặc thêm/xoá ứng dụng trong app
+• Tăng chiều cao tối đa khi kéo widget lên 360dp cho bố cục 4×3

@@ -22,6 +22,11 @@
     <string name="widget_hub_description">Bật/tắt nhanh Gỡ lỗi USB và Wi-Fi ngay trên màn hình chính.</string>
     <string name="widget_btn_usb">USB</string>
     <string name="widget_btn_wireless">Wi-Fi</string>
+    <string name="widget_btn_awake">Giữ sáng</string>
+    <string name="widget_btn_rules">Bảo vệ app</string>
+    <string name="widget_state_on_usb">BẬT · USB</string>
+    <string name="widget_rules_on_count">BẬT · %d</string>
+    <string name="widget_rules_setup">Thiết lập</string>
     <string name="widget_mode_one_tap">1-CHẠM</string>
     <string name="widget_mode_settings">MỞ NHANH</string>
     <string name="widget_mode_blocked">BỊ CHẶN</string>

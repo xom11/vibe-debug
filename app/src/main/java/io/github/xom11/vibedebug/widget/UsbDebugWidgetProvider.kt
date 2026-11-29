@@ -28,6 +28,8 @@ import io.github.xom11.vibedebug.data.DevSettingsController
 import io.github.xom11.vibedebug.data.KeepAwakeMode
 import io.github.xom11.vibedebug.data.WirelessSwitchResult
 import io.github.xom11.vibedebug.model.DevState
+import io.github.xom11.vibedebug.rules.AndroidForegroundAppDetector
+import io.github.xom11.vibedebug.rules.AppRuleEngine
 import io.github.xom11.vibedebug.rules.AppWatcherService
 import io.github.xom11.vibedebug.shortcut.QuickSurfaceHelper
 import io.github.xom11.vibedebug.shortcut.ShortcutDispatchActivity
@@ -249,6 +251,7 @@ class UsbDebugWidgetProvider : AppWidgetProvider() {
 
         if (tier == WidgetLayoutTier.EXPANDED_4X2) {
             bindExpandedHeader(context, appContext, appWidgetId, views, state, privileged, usbActive)
+            bindExpandedSecondaryRow(context, appContext, appWidgetId, views, state, privileged)
         }
 
         return views
@@ -304,31 +307,11 @@ class UsbDebugWidgetProvider : AppWidgetProvider() {
             )
             else -> context.getString(R.string.widget_state_off)
         }
-        val fgColor = if (spec.active) COLOR_ON else COLOR_OFF
-
-        views.setInt(
-            spec.buttonId,
-            "setBackgroundResource",
-            if (spec.active) R.drawable.bg_widget_btn_on else R.drawable.bg_widget_btn_off
-        )
-        views.setInt(spec.iconViewId, "setColorFilter", fgColor)
-        if (includeLabel) {
-            views.setTextViewText(spec.labelViewId, label)
-            views.setTextColor(spec.labelViewId, fgColor)
+        val stateColor = when {
+            spec.active -> COLOR_ON
+            spec.wifiRequiredWarning -> COLOR_AMBER
+            else -> COLOR_MUTED
         }
-
-        if (includeStateLabel) {
-            views.setTextViewText(spec.stateViewId, stateText)
-            val stateColor = when {
-                spec.active -> COLOR_ON
-                spec.wifiRequiredWarning -> COLOR_AMBER
-                else -> COLOR_MUTED
-            }
-            views.setTextColor(spec.stateViewId, stateColor)
-        }
-
-        views.setContentDescription(spec.buttonId, "$label: $stateText")
-
         val pendingIntent = buildActionPendingIntent(
             context = context,
             requestCode = appWidgetId * 16 + spec.slot,
@@ -337,7 +320,53 @@ class UsbDebugWidgetProvider : AppWidgetProvider() {
             toggleAction = spec.toggleAction,
             modeAAction = spec.modeAAction,
         )
-        views.setOnClickPendingIntent(spec.buttonId, pendingIntent)
+        bindTileAppearance(
+            views = views,
+            buttonId = spec.buttonId,
+            iconViewId = spec.iconViewId,
+            labelViewId = spec.labelViewId,
+            stateViewId = spec.stateViewId,
+            label = label,
+            stateText = stateText,
+            active = spec.active,
+            stateColor = stateColor,
+            includeLabel = includeLabel,
+            includeStateLabel = includeStateLabel,
+            pendingIntent = pendingIntent,
+        )
+    }
+
+    private fun bindTileAppearance(
+        views: RemoteViews,
+        buttonId: Int,
+        iconViewId: Int,
+        labelViewId: Int,
+        stateViewId: Int,
+        label: String,
+        stateText: String,
+        active: Boolean,
+        stateColor: Int,
+        includeLabel: Boolean,
+        includeStateLabel: Boolean,
+        pendingIntent: PendingIntent,
+    ) {
+        val fgColor = if (active) COLOR_ON else COLOR_OFF
+        views.setInt(
+            buttonId,
+            "setBackgroundResource",
+            if (active) R.drawable.bg_widget_btn_on else R.drawable.bg_widget_btn_off
+        )
+        views.setInt(iconViewId, "setColorFilter", fgColor)
+        if (includeLabel) {
+            views.setTextViewText(labelViewId, label)
+            views.setTextColor(labelViewId, fgColor)
+        }
+        if (includeStateLabel) {
+            views.setTextViewText(stateViewId, stateText)
+            views.setTextColor(stateViewId, stateColor)
+        }
+        views.setContentDescription(buttonId, "$label: $stateText")
+        views.setOnClickPendingIntent(buttonId, pendingIntent)
     }
 
     private fun buildActionPendingIntent(
@@ -446,9 +475,107 @@ class UsbDebugWidgetProvider : AppWidgetProvider() {
         )
     }
 
+    private fun bindExpandedSecondaryRow(
+        context: Context,
+        appContext: Context,
+        appWidgetId: Int,
+        views: RemoteViews,
+        state: DevState,
+        privileged: Boolean,
+    ) {
+        val prefs = AppPreferences(appContext)
+        val canToggleAwake = privileged && !state.blockedByPolicy
+        val awakeActive = if (canToggleAwake) {
+            prefs.keepAwakeOnUsb
+        } else {
+            state.keepAwakeEnabled && !state.blockedByPolicy
+        }
+        val awakeLabel = context.getString(R.string.widget_btn_awake)
+        val awakeStateText = when {
+            !awakeActive -> context.getString(R.string.widget_state_off)
+            canToggleAwake && prefs.keepAwakeMode == KeepAwakeMode.USB_ONLY ->
+                context.getString(R.string.widget_state_on_usb)
+            else -> context.getString(R.string.widget_state_on)
+        }
+        val awakePendingIntent = buildActionPendingIntent(
+            context = context,
+            requestCode = appWidgetId * 16 + 3,
+            canOneTap = canToggleAwake,
+            blockedByPolicy = state.blockedByPolicy,
+            toggleAction = ACTION_WIDGET_TOGGLE_AWAKE,
+            modeAAction = ShortcutDispatchActivity.ACTION_SHORTCUT_KEEP_AWAKE,
+        )
+        bindTileAppearance(
+            views = views,
+            buttonId = R.id.btn_hub_awake,
+            iconViewId = R.id.icon_hub_awake,
+            labelViewId = R.id.label_hub_awake,
+            stateViewId = R.id.state_hub_awake,
+            label = awakeLabel,
+            stateText = awakeStateText,
+            active = awakeActive,
+            stateColor = if (awakeActive) COLOR_ON else COLOR_MUTED,
+            includeLabel = true,
+            includeStateLabel = true,
+            pendingIntent = awakePendingIntent,
+        )
+
+        val savedCount = prefs.safeLaunchPackages.size
+        val hasUsageAccess = AndroidForegroundAppDetector(appContext).hasUsageAccess()
+        val canToggleRules = privileged && !state.blockedByPolicy && savedCount > 0 && hasUsageAccess
+        val rulesActive = canToggleRules && prefs.autoAppRulesEnabled
+        val rulesLabel = context.getString(R.string.widget_btn_rules)
+        val rulesStateText = when {
+            rulesActive -> context.getString(R.string.widget_rules_on_count, savedCount)
+            canToggleRules -> context.getString(R.string.widget_state_off)
+            else -> context.getString(R.string.widget_rules_setup)
+        }
+        val rulesStateColor = when {
+            rulesActive -> COLOR_ON
+            !canToggleRules && !state.blockedByPolicy -> COLOR_AMBER
+            else -> COLOR_MUTED
+        }
+        val rulesPendingIntent = if (canToggleRules) {
+            PendingIntent.getBroadcast(
+                context,
+                appWidgetId * 16 + 4,
+                Intent(context, WidgetToggleReceiver::class.java).apply {
+                    action = ACTION_WIDGET_TOGGLE_RULES
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        } else {
+            PendingIntent.getActivity(
+                context,
+                appWidgetId * 16 + 4,
+                Intent(context, MainActivity::class.java).apply {
+                    putExtra(MainActivity.EXTRA_OPEN_TAB, "shortcuts")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+        bindTileAppearance(
+            views = views,
+            buttonId = R.id.btn_hub_rules,
+            iconViewId = R.id.icon_hub_rules,
+            labelViewId = R.id.label_hub_rules,
+            stateViewId = R.id.state_hub_rules,
+            label = rulesLabel,
+            stateText = rulesStateText,
+            active = rulesActive,
+            stateColor = rulesStateColor,
+            includeLabel = true,
+            includeStateLabel = true,
+            pendingIntent = rulesPendingIntent,
+        )
+    }
+
     companion object {
         const val ACTION_WIDGET_TOGGLE = "io.github.xom11.vibedebug.ACTION_WIDGET_TOGGLE"
         const val ACTION_WIDGET_TOGGLE_WIRELESS = "io.github.xom11.vibedebug.ACTION_WIDGET_TOGGLE_WIRELESS"
+        const val ACTION_WIDGET_TOGGLE_AWAKE = "io.github.xom11.vibedebug.ACTION_WIDGET_TOGGLE_AWAKE"
+        const val ACTION_WIDGET_TOGGLE_RULES = "io.github.xom11.vibedebug.ACTION_WIDGET_TOGGLE_RULES"
         const val ACTION_WIDGET_REFRESH = "io.github.xom11.vibedebug.ACTION_WIDGET_REFRESH"
 
         private const val COLOR_ON = 0xFF0B1F14.toInt()
@@ -480,6 +607,8 @@ class WidgetToggleReceiver : BroadcastReceiver() {
         when (intent.action) {
             UsbDebugWidgetProvider.ACTION_WIDGET_TOGGLE -> UsbDebugWidgetProvider().handleToggle(context)
             UsbDebugWidgetProvider.ACTION_WIDGET_TOGGLE_WIRELESS -> handleWirelessToggle(context)
+            UsbDebugWidgetProvider.ACTION_WIDGET_TOGGLE_AWAKE -> handleAwakeToggle(context)
+            UsbDebugWidgetProvider.ACTION_WIDGET_TOGGLE_RULES -> handleRulesToggle(context)
             UsbDebugWidgetProvider.ACTION_WIDGET_REFRESH -> {
                 val appContext = context.applicationContext ?: context
                 val prefs = AppPreferences(appContext)
@@ -493,6 +622,60 @@ class WidgetToggleReceiver : BroadcastReceiver() {
                 QuickSurfaceHelper.syncAllSurfaces(appContext)
             }
         }
+    }
+
+    private fun handleAwakeToggle(context: Context) {
+        val appContext = context.applicationContext ?: context
+        val controller = DevSettingsController(AndroidSettingsGateway(appContext))
+        val state = controller.readState()
+        if (!controller.hasWritePermission() || state.blockedByPolicy) {
+            QuickSurfaceHelper.syncAllSurfaces(appContext)
+            return
+        }
+        val prefs = AppPreferences(appContext)
+        val next = !prefs.keepAwakeOnUsb
+        prefs.keepAwakeOnUsb = next
+        if (next) {
+            controller.syncKeepAwakeWithUsb(
+                keepAwakeOnUsb = true,
+                mode = prefs.keepAwakeMode,
+                usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(appContext),
+            )
+        } else {
+            controller.setKeepAwake(false)
+        }
+        QuickSurfaceHelper.syncAllSurfaces(appContext)
+    }
+
+    private fun handleRulesToggle(context: Context) {
+        val appContext = context.applicationContext ?: context
+        val controller = DevSettingsController(AndroidSettingsGateway(appContext))
+        val state = controller.readState()
+        val prefs = AppPreferences(appContext)
+        val detector = AndroidForegroundAppDetector(appContext)
+        if (
+            !controller.hasWritePermission() ||
+            state.blockedByPolicy ||
+            prefs.safeLaunchPackages.isEmpty() ||
+            !detector.hasUsageAccess()
+        ) {
+            QuickSurfaceHelper.syncAllSurfaces(appContext)
+            return
+        }
+        val next = !prefs.autoAppRulesEnabled
+        prefs.autoAppRulesEnabled = next
+        if (!next && prefs.heldRulePackage.isNotEmpty()) {
+            AppRuleEngine(
+                prefs = prefs,
+                controller = controller,
+                detector = detector,
+                autoOffManager = AutoOffManager(appContext, prefs),
+                isUsbAdbOverAc = { AppWatcherService.isUsbAdbOverAcActive(appContext) },
+                onSurfaceSync = { QuickSurfaceHelper.syncAllSurfaces(appContext) },
+            ).releaseHoldOnStop()
+        }
+        AppWatcherService.sync(appContext)
+        QuickSurfaceHelper.syncAllSurfaces(appContext)
     }
 
     private fun handleWirelessToggle(context: Context) {

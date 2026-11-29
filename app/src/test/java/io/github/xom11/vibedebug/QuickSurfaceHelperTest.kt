@@ -373,4 +373,86 @@ class QuickSurfaceHelperTest {
         assertEquals(WidgetLayoutTier.WIDE_3X1, UsbDebugWidgetProvider.resolveTier(widthDp = 170, heightDp = 40))
         assertEquals(WidgetLayoutTier.STRIP_4X1, UsbDebugWidgetProvider.resolveTier(widthDp = 235, heightDp = 40))
     }
+
+    @Test
+    fun `expanded 4x2 widget renders Awake and App Guard states and toggles only through non-exported receiver`() {
+        val app = context as Application
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.WRITE_SECURE_SETTINGS,
+            Manifest.permission.PACKAGE_USAGE_STATS,
+        )
+        Settings.Global.putInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1)
+        Settings.Global.putInt(context.contentResolver, Settings.Global.ADB_ENABLED, 1)
+        Settings.Global.putInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0)
+
+        val prefs = AppPreferences(context)
+        prefs.keepAwakeOnUsb = false
+        prefs.keepAwakeMode = KeepAwakeMode.USB_ONLY
+        prefs.autoAppRulesEnabled = true
+
+        val container = FrameLayout(context)
+        val unconfiguredExpanded = UsbDebugWidgetProvider()
+            .buildRemoteViewsForTier(context, appWidgetId = 101, tier = WidgetLayoutTier.EXPANDED_4X2)
+            .apply(context, container)
+        assertEquals(
+            context.getString(R.string.widget_state_off),
+            unconfiguredExpanded.findViewById<TextView>(R.id.state_hub_awake).text.toString(),
+        )
+        assertEquals(
+            context.getString(R.string.widget_rules_setup),
+            unconfiguredExpanded.findViewById<TextView>(R.id.state_hub_rules).text.toString(),
+        )
+
+        // Exported provider must ignore internal awake/rules toggle broadcasts.
+        UsbDebugWidgetProvider().onReceive(context, Intent(UsbDebugWidgetProvider.ACTION_WIDGET_TOGGLE_AWAKE))
+        assertFalse(AppPreferences(context).keepAwakeOnUsb)
+        assertEquals(0, Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0))
+
+        // Grant Usage Access and save 2 protected apps -> expanded widget displays ON · 2 & toggles both safely.
+        val appOps = context.getSystemService(AppOpsManager::class.java)
+        Shadows.shadowOf(appOps).setMode(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            android.os.Process.myUid(),
+            context.packageName,
+            AppOpsManager.MODE_ALLOWED,
+        )
+        prefs.addSafeLaunchPackages(listOf("com.vietinbank.ipay", "com.VCB"))
+
+        WidgetToggleReceiver().onReceive(context, Intent(UsbDebugWidgetProvider.ACTION_WIDGET_TOGGLE_AWAKE))
+        assertTrue(AppPreferences(context).keepAwakeOnUsb)
+        assertEquals(
+            SettingsKeys.STAY_ON_MASK_USB_ONLY,
+            Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0),
+        )
+
+        val activeExpanded = UsbDebugWidgetProvider()
+            .buildRemoteViewsForTier(context, appWidgetId = 102, tier = WidgetLayoutTier.EXPANDED_4X2)
+            .apply(context, container)
+        assertEquals(
+            context.getString(R.string.widget_state_on_usb),
+            activeExpanded.findViewById<TextView>(R.id.state_hub_awake).text.toString(),
+        )
+        assertEquals(
+            context.getString(R.string.widget_rules_on_count, 2),
+            activeExpanded.findViewById<TextView>(R.id.state_hub_rules).text.toString(),
+        )
+
+        UsbDebugWidgetProvider().onReceive(context, Intent(UsbDebugWidgetProvider.ACTION_WIDGET_TOGGLE_RULES))
+        assertTrue(AppPreferences(context).autoAppRulesEnabled)
+
+        WidgetToggleReceiver().onReceive(context, Intent(UsbDebugWidgetProvider.ACTION_WIDGET_TOGGLE_RULES))
+        assertFalse(AppPreferences(context).autoAppRulesEnabled)
+
+        val disabledRulesExpanded = UsbDebugWidgetProvider()
+            .buildRemoteViewsForTier(context, appWidgetId = 103, tier = WidgetLayoutTier.EXPANDED_4X2)
+            .apply(context, container)
+        assertEquals(
+            context.getString(R.string.widget_state_off),
+            disabledRulesExpanded.findViewById<TextView>(R.id.state_hub_rules).text.toString(),
+        )
+
+        WidgetToggleReceiver().onReceive(context, Intent(UsbDebugWidgetProvider.ACTION_WIDGET_TOGGLE_AWAKE))
+        assertFalse(AppPreferences(context).keepAwakeOnUsb)
+        assertEquals(0, Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0))
+    }
 }

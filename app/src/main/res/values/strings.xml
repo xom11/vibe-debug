@@ -22,6 +22,11 @@
     <string name="widget_hub_description">Switch USB and Wi-Fi debugging right from your Home screen.</string>
     <string name="widget_btn_usb">USB</string>
     <string name="widget_btn_wireless">Wi-Fi</string>
+    <string name="widget_btn_awake">Awake</string>
+    <string name="widget_btn_rules">App Guard</string>
+    <string name="widget_state_on_usb">ON · USB</string>
+    <string name="widget_rules_on_count">ON · %d</string>
+    <string name="widget_rules_setup">Setup</string>
     <string name="widget_mode_one_tap">1-TAP</string>
     <string name="widget_mode_settings">OPEN</string>
     <string name="widget_mode_blocked">LOCKED</string>

@@ -1,0 +1,4 @@
+• Expanded 4×2 / 4×3 Home Screen widget now shows Awake (USB-only aware) and App Guard controls beneath USB & Wi-Fi Debugging
+• Compact widget sizes (1×1 through 2×2) stay focused on USB & Wi-Fi toggles
+• Syncs widget status immediately when toggling App Guard or editing protected apps in-app
+• Raised widget max resize height to 360dp for comfortable 4×3 layouts
