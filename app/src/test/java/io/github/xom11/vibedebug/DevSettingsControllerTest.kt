@@ -21,13 +21,21 @@ class DevSettingsControllerTest {
         var wifiEnabled: Boolean = true
     ) : SettingsGateway {
         val writeLog = mutableListOf<Pair<String, Boolean>>()
+        var keepAwakeReads = 0
+        var wifiReads = 0
 
         override fun hasWriteSecureSettings(): Boolean = hasPermission
         override fun isDevOptionsEnabled(): Boolean = devOptions
         override fun isAdbEnabled(): Boolean = adb
         override fun isWirelessAdbEnabled(): Boolean = wirelessAdb
-        override fun isKeepAwakeEnabled(): Boolean = keepAwake
-        override fun isWifiEnabled(): Boolean = wifiEnabled
+        override fun isKeepAwakeEnabled(): Boolean {
+            keepAwakeReads++
+            return keepAwake
+        }
+        override fun isWifiEnabled(): Boolean {
+            wifiReads++
+            return wifiEnabled
+        }
         override fun isDebuggingBlockedByPolicy(): Boolean = blockedByPolicy
 
         override fun putDevOptionsEnabled(enabled: Boolean): Boolean {
@@ -345,5 +353,75 @@ class DevSettingsControllerTest {
             gateway.writeLog
         )
         assertFalse(controller.readState().keepAwakeEnabled)
+    }
+
+    @Test
+    fun `disableDebuggingForRule disables dev usb and wireless in priority order without reading keepAwake or wifi`() {
+        val gateway = FakeSettingsGateway(
+            supportsWirelessAdb = true,
+            hasPermission = true,
+            devOptions = true,
+            adb = true,
+            wirelessAdb = true,
+            keepAwake = true,
+            wifiEnabled = true,
+        )
+        val controller = DevSettingsController(gateway)
+
+        val result = controller.disableDebuggingForRule(turnOffDevOptions = true)
+        assertTrue(result != null && result.changed)
+        assertTrue(result!!.prevDev && result.prevUsb && result.prevWifi)
+        assertFalse(result.remainingUsb)
+        assertFalse(result.anyDebugRemaining)
+        assertEquals(0, gateway.keepAwakeReads)
+        assertEquals(0, gateway.wifiReads)
+        assertEquals(
+            listOf(
+                "adb_enabled" to false,
+                "adb_wifi_enabled" to false,
+                "development_settings_enabled" to false,
+            ),
+            gateway.writeLog,
+        )
+
+        val noopResult = controller.disableDebuggingForRule(turnOffDevOptions = true)
+        assertTrue(noopResult != null && !noopResult.changed)
+        assertEquals(3, gateway.writeLog.size)
+    }
+
+    @Test
+    fun `disableDebuggingForRule preserves dev options when turnOffDevOptions is false and returns null if blocked or unprivileged`() {
+        val gateway = FakeSettingsGateway(
+            supportsWirelessAdb = true,
+            hasPermission = true,
+            devOptions = true,
+            adb = true,
+            wirelessAdb = true,
+        )
+        val controller = DevSettingsController(gateway)
+
+        val usbOnly = controller.disableDebuggingForRule(turnOffDevOptions = false)
+        assertTrue(usbOnly != null && usbOnly.changed)
+        assertTrue(usbOnly!!.prevDev && usbOnly.prevUsb && usbOnly.prevWifi)
+        assertFalse(usbOnly.remainingUsb)
+        assertTrue(usbOnly.anyDebugRemaining)
+        assertTrue(gateway.devOptions)
+        assertEquals(
+            listOf(
+                "adb_enabled" to false,
+                "adb_wifi_enabled" to false,
+            ),
+            gateway.writeLog,
+        )
+
+        val blocked = DevSettingsController(
+            FakeSettingsGateway(hasPermission = true, blockedByPolicy = true, devOptions = true, adb = true)
+        )
+        assertEquals(null, blocked.disableDebuggingForRule(turnOffDevOptions = true))
+
+        val unprivileged = DevSettingsController(
+            FakeSettingsGateway(hasPermission = false, blockedByPolicy = false, devOptions = true, adb = true)
+        )
+        assertEquals(null, unprivileged.disableDebuggingForRule(turnOffDevOptions = true))
     }
 }

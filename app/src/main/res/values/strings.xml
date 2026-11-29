@@ -171,7 +171,7 @@
     <string name="section_safe_launch">Turn Off Debug &amp; Launch</string>
     <string name="safe_launch_banner_title">Apps blocking Developer Mode?</string>
     <string name="safe_launch_desc">Select banking, digital ID, e-wallet, or security-sensitive apps. Opening their regular icon turns off Developer Mode automatically.</string>
-    <string name="safe_launch_list_hint">Turns off Developer Mode automatically when opened from Home screen.</string>
+    <string name="safe_launch_list_hint">Tap an app to clean-launch · Pin to Home for instant first-tap entry.</string>
     <string name="safe_launch_add_btn">Choose apps</string>
     <string name="protected_apps_count_title">Protected apps (%1$d)</string>
     <string name="protected_apps_show_more">Show %1$d more</string>
@@ -181,6 +181,12 @@
     <string name="feedback_app_removed">Removed %1$s</string>
     <string name="feedback_apps_cleared">Cleared %1$d apps</string>
     <string name="cd_remove_app">Remove %s</string>
+    <string name="cd_pin_safe_launch">Pin %s to Home screen</string>
+    <string name="cd_safe_launch_pinned">%s pinned to Home screen</string>
+    <string name="safe_launch_pin_ok">Confirm on the launcher prompt to pin \"%s\" to your Home screen.</string>
+    <string name="safe_launch_pin_unsupported">Your launcher does not support pinning app shortcuts.</string>
+    <string name="dialog_remove_shortcut_title">Pinned on Home screen</string>
+    <string name="dialog_remove_shortcut_body">\"%1$s\" is already pinned on your Home screen (look for the green badge). Open it from that icon for instant first-tap entry, or long-press it on your Home screen to remove.</string>
     <string name="safe_launch_mode_a_hint">Enable 1-Tap Mode in Setup so opening listed apps turns off Developer Mode automatically.</string>
 
     <string name="auto_rules_title">Auto-turn off when opening apps</string>
@@ -189,7 +195,7 @@
     <string name="auto_rules_sub_need_usage">Needs Usage Access permission to detect foreground apps.</string>
     <string name="auto_rules_sub_active">Active · Pauses automatically while the screen is off.</string>
     <string name="auto_restore_title">Restore after leaving app</string>
-    <string name="auto_restore_subtitle">Turns debugging back on ~8s after leaving. Turn off if background banking apps block re-entry without swiping away.</string>
+    <string name="auto_restore_subtitle">Restores ~8s after leaving. To avoid first-tap blocks on background apps, turn this off or pin a Clean Launch icon below.</string>
     <string name="auto_restore_subtitle_off">Keeps debugging off so returning from recents works · Tap Restore on the notification when done.</string>
     <string name="usage_access_title">Usage Access permission</string>
     <string name="usage_access_grant">Grant</string>

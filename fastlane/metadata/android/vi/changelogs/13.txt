@@ -1,0 +1,4 @@
+• Khôi phục nút Ghim icon mở sạch 1 chạm ngay trên từng app bảo vệ để vào mượt ngay lần đầu (0ms) kể cả khi app đang chạy nền
+• Chuẩn hoá cờ mở task chạy nền và tăng tốc luồng Mở sạch
+• Giảm một nửa lệnh IPC trước khi tắt Gỡ lỗi USB và vá cận trên UsageEvents
+• Bổ sung hướng dẫn rõ hơn trong tab Lối tắt cho app ngân hàng chạy nền

@@ -171,7 +171,7 @@
     <string name="section_safe_launch">Tắt gỡ lỗi &amp; Mở app</string>
     <string name="safe_launch_banner_title">Có ứng dụng chặn gỡ lỗi?</string>
     <string name="safe_launch_desc">Chọn app ngân hàng, VNeID, VssID, ví… Mở bằng icon gốc ngoài màn hình sẽ tự tắt Chế độ nhà phát triển.</string>
-    <string name="safe_launch_list_hint">Tự tắt Chế độ nhà phát triển khi mở icon gốc.</string>
+    <string name="safe_launch_list_hint">Chạm app để mở sạch ngay · Ghim ra màn hình chính để vào lần đầu không bị out.</string>
     <string name="safe_launch_add_btn">Chọn ứng dụng</string>
     <string name="protected_apps_count_title">Ứng dụng bảo vệ (%1$d)</string>
     <string name="protected_apps_show_more">Xem thêm %1$d app</string>
@@ -181,6 +181,12 @@
     <string name="feedback_app_removed">Đã gỡ %1$s</string>
     <string name="feedback_apps_cleared">Đã xoá %1$d ứng dụng</string>
     <string name="cd_remove_app">Xoá %s</string>
+    <string name="cd_pin_safe_launch">Ghim icon mở sạch %s ra màn hình chính</string>
+    <string name="cd_safe_launch_pinned">Đã ghim %s ra màn hình chính</string>
+    <string name="safe_launch_pin_ok">Bấm Thêm trên hộp thoại để ghim \"%s\" ra màn hình chính.</string>
+    <string name="safe_launch_pin_unsupported">Màn hình chính hiện tại không hỗ trợ ghim lối tắt ứng dụng.</string>
+    <string name="dialog_remove_shortcut_title">Đã ghim ngoài màn hình chính</string>
+    <string name="dialog_remove_shortcut_body">Icon mở sạch \"%1$s\" (có chấm xanh ở góc) đã được ghim ngoài màn hình chính. Hãy mở app từ icon đó để vào mượt ngay lần đầu, hoặc nhấn giữ ngoài màn hình chính để xoá.</string>
     <string name="safe_launch_mode_a_hint">Cần bật chế độ 1 chạm (tab Thiết lập) để tự động tắt Chế độ nhà phát triển khi mở app.</string>
 
     <string name="auto_rules_title">Tự động tắt khi mở app</string>
@@ -189,7 +195,7 @@
     <string name="auto_rules_sub_need_usage">Cần cấp quyền Truy cập dữ liệu sử dụng để nhận biết app đang mở.</string>
     <string name="auto_rules_sub_active">Đang bật · Tự nghỉ hoàn toàn khi tắt màn hình.</string>
     <string name="auto_restore_title">Tự bật lại khi thoát app</string>
-    <string name="auto_restore_subtitle">Tự bật lại sau ~8 giây khi thoát. Tắt mục này nếu app ngân hàng chạy nền bị chặn khi vào lại.</string>
+    <string name="auto_restore_subtitle">Tự bật lại sau ~8s khi thoát. Để tránh bị chặn lần đầu khi mở lại app chạy nền: tắt mục này hoặc ghim icon mở sạch bên dưới.</string>
     <string name="auto_restore_subtitle_off">Giữ tắt để vào lại app nền không cần vuốt tắt · Bấm Bật lại trên thông báo khi dùng xong.</string>
     <string name="usage_access_title">Quyền Truy cập dữ liệu sử dụng</string>
     <string name="usage_access_grant">Cấp quyền</string>

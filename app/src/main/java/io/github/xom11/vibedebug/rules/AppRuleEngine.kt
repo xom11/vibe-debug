@@ -106,7 +106,9 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
             UsageEvents.Event.MOVE_TO_BACKGROUND
         }
         val hasStoppedType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        val events = queryLifecycleUsageEvents(usm, fromMs, toMs) ?: return ForegroundEventsSnapshot()
+        // AOSP UsageStatsService filters strictly with event.mTimeStamp < endTime.
+        val queryToMs = if (toMs <= Long.MAX_VALUE - QUERY_END_SLOP_MS) toMs + QUERY_END_SLOP_MS else toMs
+        val events = queryLifecycleUsageEvents(usm, fromMs, queryToMs) ?: return ForegroundEventsSnapshot()
 
         val event = UsageEvents.Event()
         var latestResumedPackage: String? = null
@@ -199,6 +201,7 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
     }
 
     private companion object {
+        private const val QUERY_END_SLOP_MS = 1_000L
         private const val USAGE_PROBE_FAST_WINDOW_MS = 10 * 60_000L
         private const val USAGE_PROBE_FALLBACK_WINDOW_MS = 24 * 60 * 60_000L
     }
@@ -340,55 +343,36 @@ class AppRuleEngine(
         mode: AppRuleMode,
         recordHold: Boolean
     ): Boolean {
-        val state = controller.readState()
-        if (state.blockedByPolicy || !controller.hasWritePermission()) return false
-
-        val needsDisable = if (mode == AppRuleMode.DEV_OFF) {
-            isAnyDebugEnabled(state)
-        } else {
-            state.adbEnabled || (state.supportsWirelessAdb && state.wirelessAdbEnabled)
-        }
-        if (!needsDisable) {
-            if (!recordHold) {
-                prefs.clearRuleHold()
-            } else if (
-                (prefs.heldDevOptions || prefs.heldUsbDebug || prefs.heldWirelessDebug) &&
-                prefs.heldRulePackage != pkg
-            ) {
-                prefs.saveRuleHold(
-                    pkg,
-                    dev = prefs.heldDevOptions,
-                    usb = prefs.heldUsbDebug,
-                    wifi = prefs.heldWirelessDebug,
-                )
-            }
-            cachedAnyDebugEnabled = isAnyDebugEnabled(state)
-            return false
-        }
-
-        var dev = prefs.heldDevOptions
-        var usb = prefs.heldUsbDebug
-        var wifi = prefs.heldWirelessDebug
-        var changed = false
-
+        val turnOffDevOptions = mode == AppRuleMode.DEV_OFF
         isMutatingSettings = true
-        try {
-            if (mode == AppRuleMode.DEV_OFF) {
-                dev = dev || state.devOptionsEnabled
-                usb = usb || state.adbEnabled
-                wifi = wifi || (state.supportsWirelessAdb && state.wirelessAdbEnabled)
-                changed = controller.setDeveloperOptions(false) || changed
+        return try {
+            val result = controller.disableDebuggingForRule(turnOffDevOptions) ?: return false
+            val hadTargetOn = if (turnOffDevOptions) {
+                result.prevDev || result.prevUsb || result.prevWifi
             } else {
-                if (state.adbEnabled) {
-                    usb = true
-                    changed = controller.setUsbDebugging(false) || changed
+                result.prevUsb || result.prevWifi
+            }
+            if (!hadTargetOn) {
+                if (!recordHold) {
+                    prefs.clearRuleHold()
+                } else if (
+                    (prefs.heldDevOptions || prefs.heldUsbDebug || prefs.heldWirelessDebug) &&
+                    prefs.heldRulePackage != pkg
+                ) {
+                    prefs.saveRuleHold(
+                        pkg,
+                        dev = prefs.heldDevOptions,
+                        usb = prefs.heldUsbDebug,
+                        wifi = prefs.heldWirelessDebug,
+                    )
                 }
-                if (state.supportsWirelessAdb && state.wirelessAdbEnabled) {
-                    wifi = true
-                    changed = controller.setWirelessDebugging(false) || changed
-                }
+                cachedAnyDebugEnabled = result.anyDebugRemaining
+                return false
             }
 
+            val dev = if (turnOffDevOptions) prefs.heldDevOptions || result.prevDev else prefs.heldDevOptions
+            val usb = prefs.heldUsbDebug || result.prevUsb
+            val wifi = prefs.heldWirelessDebug || result.prevWifi
             if (recordHold) {
                 if (dev || usb || wifi) {
                     prefs.saveRuleHold(pkg, dev = dev, usb = usb, wifi = wifi)
@@ -397,21 +381,18 @@ class AppRuleEngine(
                 prefs.clearRuleHold()
             }
 
-            if (changed) {
-                val updated = controller.readState()
-                cachedAnyDebugEnabled = isAnyDebugEnabled(updated)
+            cachedAnyDebugEnabled = result.anyDebugRemaining
+            if (result.changed) {
                 controller.syncKeepAwakeWithUsb(prefs.keepAwakeOnUsb)
-                if (!updated.adbEnabled) {
+                if (!result.remainingUsb) {
                     autoOffManager?.cancel()
                 }
                 onSurfaceSync()
-            } else {
-                cachedAnyDebugEnabled = isAnyDebugEnabled(controller.readState())
             }
+            result.changed
         } finally {
             isMutatingSettings = false
         }
-        return changed
     }
 
     /** Restores only the debugging flags that were previously disabled by an app rule. */
@@ -492,8 +473,7 @@ class AppRuleEngine(
     /** Returns an adaptive poll delay balancing fast entry interception and low idle overhead. */
     @Synchronized
     fun nextPollDelayMs(): Long = when {
-        cachedAnyDebugEnabled && (currentForeground == null || currentForeground !in prefs.safeLaunchPackages) ->
-            FAST_POLL_INTERVAL_MS
+        cachedAnyDebugEnabled -> FAST_POLL_INTERVAL_MS
         prefs.heldRulePackage.isNotEmpty() -> HOLDING_POLL_INTERVAL_MS
         else -> IDLE_POLL_INTERVAL_MS
     }

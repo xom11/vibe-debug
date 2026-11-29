@@ -120,7 +120,8 @@ fun ShortcutsTab(
     onRemoveTile: (QuickTileType) -> String = { "" },
     onPinHomeWidget: () -> HomePinOutcome = { HomePinOutcome.UNSUPPORTED },
     onOpenHomeShortcutPermissions: () -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") onScheduleSurfaceRefresh: () -> Unit = {},
+    onScheduleSurfaceRefresh: () -> Unit = {},
+    onWatchSafeLaunchPin: (String) -> Unit = {},
     onOpenHomeScreen: () -> Unit = {},
     onAddSafeLaunchPackage: (String) -> Unit,
     onAddSafeLaunchPackages: (List<String>) -> Unit = { pkgs -> pkgs.forEach(onAddSafeLaunchPackage) },
@@ -143,6 +144,7 @@ fun ShortcutsTab(
     var showUsageDisclosure by rememberSaveable { mutableStateOf(false) }
     var activePinFallbackDialog by rememberSaveable { mutableStateOf<HomePinFallbackKind?>(null) }
     var removeWidgetDialogLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    var removeShortcutDialogLabel by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         discoveredApps = withContext(Dispatchers.IO) {
@@ -344,6 +346,7 @@ fun ShortcutsTab(
                     ProtectedAppsCard(
                         safeLaunchPackages = safeLaunchPackages,
                         discoveredByPkg = discoveredByPkg,
+                        pinnedSafeLaunchPackages = quickSurfaceState.pinnedSafeLaunchPackages,
                         expanded = expandAllSavedApps,
                         canCleanLaunch = canUseAutoRules,
                         onToggleExpand = { expandAllSavedApps = !expandAllSavedApps },
@@ -367,6 +370,24 @@ fun ShortcutsTab(
                                     onShowSnackbar(resources.getString(R.string.safe_launch_toast_not_found))
                                 }
                             }
+                        },
+                        onPinShortcut = { pkg, label ->
+                            when (SafeLaunchHelper.requestPinSafeLaunchShortcutWithOutcome(context, pkg)) {
+                                HomePinOutcome.REQUESTED -> {
+                                    onScheduleSurfaceRefresh()
+                                    onWatchSafeLaunchPin(pkg)
+                                    onShowSnackbar(resources.getString(R.string.safe_launch_pin_ok, label))
+                                }
+                                HomePinOutcome.NEEDS_OEM_PERMISSION -> {
+                                    activePinFallbackDialog = HomePinFallbackKind.XIAOMI_PERMISSION
+                                }
+                                HomePinOutcome.UNSUPPORTED -> {
+                                    onShowSnackbar(resources.getString(R.string.safe_launch_pin_unsupported))
+                                }
+                            }
+                        },
+                        onUnpinShortcut = { _, label ->
+                            removeShortcutDialogLabel = label
                         },
                         onRemovePackage = { pkg, label ->
                             onRemoveSafeLaunchPackage(pkg)
@@ -496,6 +517,18 @@ fun ShortcutsTab(
                 onOpenHomeScreen()
             },
             onDismiss = { removeWidgetDialogLabel = null },
+        )
+    }
+
+    removeShortcutDialogLabel?.let { label ->
+        RemoveHomeSurfaceDialog(
+            title = stringResource(R.string.dialog_remove_shortcut_title),
+            body = stringResource(R.string.dialog_remove_shortcut_body, label),
+            onGoHome = {
+                removeShortcutDialogLabel = null
+                onOpenHomeScreen()
+            },
+            onDismiss = { removeShortcutDialogLabel = null },
         )
     }
 }
@@ -925,11 +958,14 @@ private fun PermissionDisclosureDialog(
 private fun ProtectedAppsCard(
     safeLaunchPackages: List<String>,
     discoveredByPkg: Map<String, LaunchableApp>,
+    pinnedSafeLaunchPackages: Set<String> = emptySet(),
     expanded: Boolean,
     canCleanLaunch: Boolean = false,
     onToggleExpand: () -> Unit,
     onOpenAddPicker: () -> Unit,
     onLaunchPackage: (packageName: String, label: String) -> Unit = { _, _ -> },
+    onPinShortcut: (packageName: String, label: String) -> Unit = { _, _ -> },
+    onUnpinShortcut: (packageName: String, label: String) -> Unit = { _, _ -> },
     onRemovePackage: (packageName: String, label: String) -> Unit,
     onClearAll: () -> Unit,
 ) {
@@ -983,8 +1019,11 @@ private fun ProtectedAppsCard(
             ProtectedAppRow(
                 packageName = pkg,
                 detectedSdk = discoveredByPkg[pkg]?.analysis?.detectedSdks?.firstOrNull(),
+                isShortcutPinned = pkg in pinnedSafeLaunchPackages,
                 canCleanLaunch = canCleanLaunch,
                 onLaunch = { label -> onLaunchPackage(pkg, label) },
+                onPinShortcut = { label -> onPinShortcut(pkg, label) },
+                onUnpinShortcut = { label -> onUnpinShortcut(pkg, label) },
                 onRemove = { label -> onRemovePackage(pkg, label) },
             )
         }
@@ -1044,8 +1083,11 @@ private fun ProtectedAppsCard(
 private fun ProtectedAppRow(
     packageName: String,
     detectedSdk: String?,
+    isShortcutPinned: Boolean = false,
     canCleanLaunch: Boolean = false,
     onLaunch: (label: String) -> Unit = {},
+    onPinShortcut: (label: String) -> Unit = {},
+    onUnpinShortcut: (label: String) -> Unit = {},
     onRemove: (label: String) -> Unit,
 ) {
     val palette = AppTheme.palette
@@ -1076,7 +1118,7 @@ private fun ProtectedAppRow(
             .testTag("card_safe_launch_$packageName")
             .then(rowClickModifier)
             .heightIn(min = 52.dp)
-            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1099,13 +1141,29 @@ private fun ProtectedAppRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconAction(
-            icon = R.drawable.ic_close,
-            label = stringResource(R.string.cd_remove_app, label),
-            onClick = { onRemove(label) },
-            modifier = Modifier.testTag("btn_remove_app_$packageName"),
-            tint = palette.muted,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (canCleanLaunch) {
+                IconAction(
+                    icon = if (isShortcutPinned) R.drawable.ic_check else R.drawable.ic_pin_home,
+                    label = stringResource(
+                        if (isShortcutPinned) R.string.cd_safe_launch_pinned else R.string.cd_pin_safe_launch,
+                        label,
+                    ),
+                    onClick = {
+                        if (isShortcutPinned) onUnpinShortcut(label) else onPinShortcut(label)
+                    },
+                    modifier = Modifier.testTag("btn_pin_safe_launch_$packageName"),
+                    tint = if (isShortcutPinned) palette.mint else palette.soft,
+                )
+            }
+            IconAction(
+                icon = R.drawable.ic_close,
+                label = stringResource(R.string.cd_remove_app, label),
+                onClick = { onRemove(label) },
+                modifier = Modifier.testTag("btn_remove_app_$packageName"),
+                tint = palette.muted,
+            )
+        }
     }
 }
 

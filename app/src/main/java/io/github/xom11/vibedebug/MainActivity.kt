@@ -502,6 +502,11 @@ class MainActivity : ComponentActivity() {
                         SettingsIntents.launchHomeShortcutPermissionScreen(this@MainActivity)
                     },
                     onScheduleSurfaceRefresh = schedulePostPinRefresh,
+                    onWatchSafeLaunchPin = { pkg ->
+                        watchSilentHomePinRejection {
+                            pkg in QuickSurfaceHelper.readSurfaceState(applicationContext, preferences).pinnedSafeLaunchPackages
+                        }
+                    },
                     onOpenHomeScreen = {
                         SettingsIntents.launchHomeScreen(this@MainActivity)
                     },

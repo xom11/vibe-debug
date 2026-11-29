@@ -25,6 +25,15 @@ enum class WirelessSwitchResult {
     UNAVAILABLE,
 }
 
+data class DebugDisableResult(
+    val changed: Boolean,
+    val prevDev: Boolean,
+    val prevUsb: Boolean,
+    val prevWifi: Boolean,
+    val remainingUsb: Boolean,
+    val anyDebugRemaining: Boolean,
+)
+
 interface SettingsGateway {
     val supportsWirelessAdb: Boolean
     fun hasWriteSecureSettings(): Boolean
@@ -223,6 +232,57 @@ class DevSettingsController(private val gateway: SettingsGateway) {
     fun toggleDeveloperOptions(): Boolean = setDeveloperOptions(!gateway.isDevOptionsEnabled())
 
     fun toggleKeepAwake(): Boolean = setKeepAwake(!gateway.isKeepAwakeEnabled())
+
+    /** Disables debugging flags in a single pass for rule enforcement, avoiding extra status reads. */
+    fun disableDebuggingForRule(turnOffDevOptions: Boolean): DebugDisableResult? {
+        if (!canMutateDebugging()) return null
+        val wirelessSupported = gateway.supportsWirelessAdb
+        val prevDev = gateway.isDevOptionsEnabled()
+        val prevUsb = gateway.isAdbEnabled()
+        val prevWifi = if (wirelessSupported) gateway.isWirelessAdbEnabled() else false
+        val needsDisable = if (turnOffDevOptions) {
+            prevDev || prevUsb || prevWifi
+        } else {
+            prevUsb || prevWifi
+        }
+        if (!needsDisable) {
+            return DebugDisableResult(
+                changed = false,
+                prevDev = prevDev,
+                prevUsb = prevUsb,
+                prevWifi = prevWifi,
+                remainingUsb = prevUsb,
+                anyDebugRemaining = prevDev || prevUsb || prevWifi,
+            )
+        }
+
+        var changed = false
+        if (turnOffDevOptions) {
+            val adbOk = gateway.putAdbEnabled(false)
+            val wifiOk = if (wirelessSupported) gateway.putWirelessAdbEnabled(false) else false
+            val devOk = gateway.putDevOptionsEnabled(false)
+            changed = devOk || (prevUsb && adbOk) || (prevWifi && wifiOk)
+        } else {
+            if (prevUsb) {
+                changed = gateway.putAdbEnabled(false) || changed
+            }
+            if (wirelessSupported && prevWifi) {
+                changed = gateway.putWirelessAdbEnabled(false) || changed
+            }
+        }
+
+        val remainingDev = gateway.isDevOptionsEnabled()
+        val remainingUsb = gateway.isAdbEnabled()
+        val remainingWifi = if (wirelessSupported) gateway.isWirelessAdbEnabled() else false
+        return DebugDisableResult(
+            changed = changed,
+            prevDev = prevDev,
+            prevUsb = prevUsb,
+            prevWifi = prevWifi,
+            remainingUsb = remainingUsb,
+            anyDebugRemaining = remainingDev || remainingUsb || remainingWifi,
+        )
+    }
 
     private fun canMutateDebugging(): Boolean =
         !gateway.isDebuggingBlockedByPolicy() && gateway.hasWriteSecureSettings()

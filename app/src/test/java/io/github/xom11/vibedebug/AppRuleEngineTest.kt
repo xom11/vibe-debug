@@ -785,6 +785,29 @@ class AppRuleEngineTest {
     }
 
     @Test
+    fun `nextPollDelayMs keeps fast polling when debugging turns back ON while currentForeground is a protected app`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = false
+
+        detector.emit(100_000L, "com.vietinbank.ipay")
+        engine.poll(nowMs = 100_100L)
+        assertEquals("com.vietinbank.ipay", engine.currentForegroundPackage())
+        assertEquals(AppRuleEngine.HOLDING_POLL_INTERVAL_MS, engine.nextPollDelayMs())
+
+        gateway.devOptions = true
+        gateway.adb = true
+        assertTrue(engine.onExternalSettingsChanged())
+        assertEquals("com.vietinbank.ipay", engine.currentForegroundPackage())
+        assertEquals(AppRuleEngine.FAST_POLL_INTERVAL_MS, engine.nextPollDelayMs())
+    }
+
+    @Test
     fun `onExternalSettingsChanged clears stale hold and resumes fast polling when debugging turns back ON`() {
         val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
         val controller = DevSettingsController(gateway)

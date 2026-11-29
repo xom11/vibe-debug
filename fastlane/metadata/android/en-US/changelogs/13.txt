@@ -1,0 +1,4 @@
+• Restored 1-tap Pin to Home shortcut button on each protected app row for 0ms first-tap launch even when resuming background apps
+• Matched stock launcher warm-task flags and sped up Clean Launch handoff
+• Halved Binder IPC calls before disabling USB Debugging and fixed UsageEvents exclusive end-time boundary
+• Clarified in-app tips for guaranteed first-tap entry on background banking apps

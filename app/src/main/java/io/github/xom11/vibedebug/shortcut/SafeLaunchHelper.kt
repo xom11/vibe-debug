@@ -247,13 +247,14 @@ object SafeLaunchHelper {
         val recordHold = prefs.autoAppRulesEnabled && detector.hasUsageAccess()
         engine.applyRuleForPackage(packageName, AppRuleMode.DEV_OFF, recordHold = recordHold)
         AppWatcherService.onSafeLaunch(packageName)
-        AppWatcherService.sync(appContext)
 
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         return try {
             context.startActivity(launchIntent)
+            AppWatcherService.sync(appContext)
             SafeLaunchResult.LaunchedClean
         } catch (_: Exception) {
+            AppWatcherService.sync(appContext)
             SafeLaunchResult.AppNotFound
         }
     }
