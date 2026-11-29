@@ -14,6 +14,8 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import io.github.xom11.vibedebug.data.AppPreferences
+import io.github.xom11.vibedebug.data.KeepAwakeMode
+import io.github.xom11.vibedebug.data.SettingsKeys
 import io.github.xom11.vibedebug.shortcut.HomePinOutcome
 import io.github.xom11.vibedebug.shortcut.QuickSurfaceHelper
 import io.github.xom11.vibedebug.shortcut.QuickTileType
@@ -261,11 +263,27 @@ class QuickSurfaceHelperTest {
         WidgetToggleReceiver().onReceive(context, Intent(UsbDebugWidgetProvider.ACTION_WIDGET_TOGGLE))
         assertEquals(1, Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0))
         assertEquals(1, Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0))
-        assertEquals(7, Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0))
+        assertEquals(
+            SettingsKeys.STAY_ON_MASK_USB_ONLY,
+            Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0)
+        )
 
-        // Refresh broadcast resyncs surfaces cleanly without disabling active ADB.
+        // Switching KeepAwakeMode to ALL_CHARGERS and refreshing updates the mask to 7.
+        AppPreferences(context).keepAwakeMode = KeepAwakeMode.ALL_CHARGERS
+        WidgetToggleReceiver().onReceive(context, Intent(UsbDebugWidgetProvider.ACTION_WIDGET_REFRESH))
+        assertEquals(
+            SettingsKeys.STAY_ON_MASK_ALL_CHARGERS,
+            Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0)
+        )
+
+        // Refresh broadcast in USB_ONLY mode resyncs cleanly without disabling active ADB.
+        AppPreferences(context).keepAwakeMode = KeepAwakeMode.USB_ONLY
         WidgetToggleReceiver().onReceive(context, Intent(UsbDebugWidgetProvider.ACTION_WIDGET_REFRESH))
         assertEquals(1, Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0))
+        assertEquals(
+            SettingsKeys.STAY_ON_MASK_USB_ONLY,
+            Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0)
+        )
 
         // Turning USB Debugging OFF via widget also resets Stay Awake.
         WidgetToggleReceiver().onReceive(context, Intent(UsbDebugWidgetProvider.ACTION_WIDGET_TOGGLE))

@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import io.github.xom11.vibedebug.rules.AppWatcherService
 import io.github.xom11.vibedebug.shortcut.QuickSurfaceHelper
 
 /**
@@ -106,7 +107,11 @@ class AutoOffReceiver : BroadcastReceiver() {
         if (controller.hasWritePermission() && controller.readState().adbEnabled) {
             controller.setUsbDebugging(false)
         }
-        controller.syncKeepAwakeWithUsb(prefs.keepAwakeOnUsb)
+        controller.syncKeepAwakeWithUsb(
+            keepAwakeOnUsb = prefs.keepAwakeOnUsb,
+            mode = prefs.keepAwakeMode,
+            usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(appContext),
+        )
         AutoOffManager(appContext, prefs).cancel()
         QuickSurfaceHelper.syncAllSurfaces(appContext)
     }

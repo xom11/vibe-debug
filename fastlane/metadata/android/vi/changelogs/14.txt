@@ -1,0 +1,4 @@
+• Giữ sáng khi gỡ lỗi USB mặc định chỉ áp dụng cho cổng USB (mask 2), giúp sạc tường & sạc không dây tắt màn hình bình thường
+• Thêm tuỳ chọn Nguồn giữ sáng trong Thiết lập (Chỉ cổng USB / Mọi nguồn sạc) và tự cập nhật từ cấu hình cũ
+• Tự nhận diện USB ADB qua cổng USB-C PD laptop/MacBook và trả về mask 2 khi rút cáp
+• Bỏ giữ sáng vô điều kiện trong cửa sổ ứng dụng

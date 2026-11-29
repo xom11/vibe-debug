@@ -216,6 +216,7 @@ class AppRuleEngine(
     private val controller: DevSettingsController,
     private val detector: ForegroundAppDetector,
     private val autoOffManager: AutoOffManager? = null,
+    private val isUsbAdbOverAc: () -> Boolean = { false },
     private val onSurfaceSync: () -> Unit = {},
 ) {
 
@@ -383,7 +384,7 @@ class AppRuleEngine(
 
             cachedAnyDebugEnabled = result.anyDebugRemaining
             if (result.changed) {
-                controller.syncKeepAwakeWithUsb(prefs.keepAwakeOnUsb)
+                syncKeepAwakeWithMode()
                 if (!result.remainingUsb) {
                     autoOffManager?.cancel()
                 }
@@ -424,7 +425,7 @@ class AppRuleEngine(
             val updated = controller.readState()
             cachedAnyDebugEnabled = isAnyDebugEnabled(updated)
             if (changed) {
-                controller.syncKeepAwakeWithUsb(prefs.keepAwakeOnUsb)
+                syncKeepAwakeWithMode()
                 autoOffManager?.scheduleIfEnabled(updated.adbEnabled)
                 onSurfaceSync()
             }
@@ -488,6 +489,14 @@ class AppRuleEngine(
         } else {
             prefs.clearRuleHold()
         }
+    }
+
+    private fun syncKeepAwakeWithMode() {
+        controller.syncKeepAwakeWithUsb(
+            keepAwakeOnUsb = prefs.keepAwakeOnUsb,
+            mode = prefs.keepAwakeMode,
+            usbAdbOverAc = isUsbAdbOverAc(),
+        )
     }
 
     private fun isAnyDebugEnabled(state: DevState): Boolean =

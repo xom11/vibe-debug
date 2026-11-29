@@ -1,7 +1,9 @@
 package io.github.xom11.vibedebug
 
 import io.github.xom11.vibedebug.data.DevSettingsController
+import io.github.xom11.vibedebug.data.KeepAwakeMode
 import io.github.xom11.vibedebug.data.SettingsGateway
+import io.github.xom11.vibedebug.data.SettingsKeys
 import io.github.xom11.vibedebug.data.WirelessSwitchResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +19,7 @@ class DevSettingsControllerTest {
         var adb: Boolean = false,
         var wirelessAdb: Boolean = false,
         var keepAwake: Boolean = false,
+        var awakeMask: Int = if (keepAwake) SettingsKeys.STAY_ON_MASK else 0,
         var blockedByPolicy: Boolean = false,
         var wifiEnabled: Boolean = true
     ) : SettingsGateway {
@@ -30,7 +33,11 @@ class DevSettingsControllerTest {
         override fun isWirelessAdbEnabled(): Boolean = wirelessAdb
         override fun isKeepAwakeEnabled(): Boolean {
             keepAwakeReads++
-            return keepAwake
+            return awakeMask != 0
+        }
+        override fun getKeepAwakeMask(): Int {
+            keepAwakeReads++
+            return awakeMask
         }
         override fun isWifiEnabled(): Boolean {
             wifiReads++
@@ -59,10 +66,14 @@ class DevSettingsControllerTest {
             return true
         }
 
-        override fun putKeepAwakeEnabled(enabled: Boolean): Boolean {
+        override fun putKeepAwakeEnabled(enabled: Boolean): Boolean =
+            putKeepAwakeMask(if (enabled) SettingsKeys.STAY_ON_MASK else 0)
+
+        override fun putKeepAwakeMask(mask: Int): Boolean {
             if (!hasPermission) return false
-            keepAwake = enabled
-            writeLog += "stay_on_while_plugged_in" to enabled
+            awakeMask = mask.coerceAtLeast(0)
+            keepAwake = awakeMask != 0
+            writeLog += "stay_on_while_plugged_in" to keepAwake
             return true
         }
     }
@@ -423,5 +434,58 @@ class DevSettingsControllerTest {
             FakeSettingsGateway(hasPermission = false, blockedByPolicy = false, devOptions = true, adb = true)
         )
         assertEquals(null, unprivileged.disableDebuggingForRule(turnOffDevOptions = true))
+    }
+
+    @Test
+    fun `syncKeepAwakeWithUsb defaults to USB_ONLY mask 2 migrates legacy mask 7 and avoids redundant writes`() {
+        val gateway = FakeSettingsGateway(
+            hasPermission = true,
+            devOptions = true,
+            adb = true,
+            keepAwake = true,
+            awakeMask = SettingsKeys.STAY_ON_MASK_ALL_CHARGERS,
+        )
+        val controller = DevSettingsController(gateway)
+
+        controller.syncKeepAwakeWithUsb(keepAwakeOnUsb = true)
+        assertEquals(SettingsKeys.STAY_ON_MASK_USB_ONLY, gateway.awakeMask)
+        assertEquals(1, gateway.writeLog.size)
+
+        // Calling again when mask already equals 2 skips writing.
+        controller.syncKeepAwakeWithUsb(keepAwakeOnUsb = true, mode = KeepAwakeMode.USB_ONLY)
+        assertEquals(1, gateway.writeLog.size)
+        assertEquals(SettingsKeys.STAY_ON_MASK_USB_ONLY, gateway.awakeMask)
+    }
+
+    @Test
+    fun `syncKeepAwakeWithUsb expands to AC plus USB during live USB-C PD ADB session and handles ALL_CHARGERS`() {
+        val gateway = FakeSettingsGateway(
+            hasPermission = true,
+            devOptions = true,
+            adb = true,
+            awakeMask = 0,
+        )
+        val controller = DevSettingsController(gateway)
+
+        controller.syncKeepAwakeWithUsb(
+            keepAwakeOnUsb = true,
+            mode = KeepAwakeMode.USB_ONLY,
+            usbAdbOverAc = true,
+        )
+        assertEquals(SettingsKeys.STAY_ON_MASK_USB_AND_AC, gateway.awakeMask)
+
+        controller.syncKeepAwakeWithUsb(
+            keepAwakeOnUsb = true,
+            mode = KeepAwakeMode.USB_ONLY,
+            usbAdbOverAc = false,
+        )
+        assertEquals(SettingsKeys.STAY_ON_MASK_USB_ONLY, gateway.awakeMask)
+
+        controller.syncKeepAwakeWithUsb(
+            keepAwakeOnUsb = true,
+            mode = KeepAwakeMode.ALL_CHARGERS,
+            usbAdbOverAc = false,
+        )
+        assertEquals(SettingsKeys.STAY_ON_MASK_ALL_CHARGERS, gateway.awakeMask)
     }
 }

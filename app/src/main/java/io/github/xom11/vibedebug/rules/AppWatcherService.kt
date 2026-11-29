@@ -26,6 +26,8 @@ import io.github.xom11.vibedebug.data.AndroidSettingsGateway
 import io.github.xom11.vibedebug.data.AppPreferences
 import io.github.xom11.vibedebug.data.AutoOffManager
 import io.github.xom11.vibedebug.data.DevSettingsController
+import io.github.xom11.vibedebug.data.KeepAwakeMode
+import io.github.xom11.vibedebug.data.UsbConnectionInspector
 import io.github.xom11.vibedebug.shortcut.QuickSurfaceHelper
 import io.github.xom11.vibedebug.shortcut.SafeLaunchHelper
 
@@ -44,6 +46,7 @@ class AppWatcherService : Service() {
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
     private var screenReceiver: BroadcastReceiver? = null
+    private var usbStateReceiver: BroadcastReceiver? = null
     private var settingsObserver: ContentObserver? = null
     private var lastNotificationSignature: String? = null
     @Volatile
@@ -77,6 +80,7 @@ class AppWatcherService : Service() {
             controller = controller,
             detector = detector,
             autoOffManager = AutoOffManager(appContext, prefs),
+            isUsbAdbOverAc = { isUsbAdbOverAcActive(appContext) },
             onSurfaceSync = { QuickSurfaceHelper.syncAllSurfaces(appContext) },
         )
 
@@ -132,7 +136,23 @@ class AppWatcherService : Service() {
         }
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         screenReceiver = receiver
+
+        val usbReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent?) {
+                val action = { syncKeepAwakeForUsb(intent) }
+                workerHandler?.post(action) ?: action()
+            }
+        }
+        val usbFilter = IntentFilter().apply {
+            addAction(UsbConnectionInspector.ACTION_USB_STATE)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        ContextCompat.registerReceiver(this, usbReceiver, usbFilter, ContextCompat.RECEIVER_EXPORTED)
+        usbStateReceiver = usbReceiver
+
         activeInstance = this
+        workerHandler?.post { syncKeepAwakeForUsb(null) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -189,6 +209,13 @@ class AppWatcherService : Service() {
             runCatching { unregisterReceiver(receiver) }
         }
         screenReceiver = null
+        usbStateReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+        }
+        usbStateReceiver = null
+        if (::prefs.isInitialized && prefs.keepAwakeOnUsb && prefs.keepAwakeMode == KeepAwakeMode.USB_ONLY) {
+            controller.syncKeepAwakeWithUsb(true, KeepAwakeMode.USB_ONLY, usbAdbOverAc = false)
+        }
         super.onDestroy()
     }
 
@@ -204,6 +231,28 @@ class AppWatcherService : Service() {
         val handler = workerHandler ?: return
         handler.removeCallbacks(pollRunnable)
         handler.post(pollRunnable)
+    }
+
+    internal fun awaitWorkerIdleForTest(timeoutMs: Long = 2_000L): Boolean {
+        val handler = workerHandler ?: return true
+        val latch = java.util.concurrent.CountDownLatch(1)
+        if (!handler.post { latch.countDown() }) return false
+        return latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    private fun syncKeepAwakeForUsb(intent: Intent? = null) {
+        if (destroyed || !prefs.keepAwakeOnUsb) return
+        val usbAdbOverAc = if (intent?.action == Intent.ACTION_POWER_DISCONNECTED) {
+            false
+        } else {
+            val usbIntent = intent?.takeIf { it.action == UsbConnectionInspector.ACTION_USB_STATE }
+            UsbConnectionInspector.isUsbAdbOverAc(applicationContext, latestUsbState = usbIntent)
+        }
+        controller.syncKeepAwakeWithUsb(
+            keepAwakeOnUsb = true,
+            mode = prefs.keepAwakeMode,
+            usbAdbOverAc = usbAdbOverAc,
+        )
     }
 
     private fun startForegroundCompat(notification: Notification): Boolean {
@@ -360,6 +409,9 @@ class AppWatcherService : Service() {
             }
         }
 
+        fun isUsbAdbOverAcActive(context: Context): Boolean =
+            activeInstance != null && UsbConnectionInspector.isUsbAdbOverAc(context)
+
         internal fun resolveNotificationText(
             context: Context,
             heldPkg: String,
@@ -398,7 +450,11 @@ class BootCompletedReceiver : BroadcastReceiver() {
             val controller = DevSettingsController(AndroidSettingsGateway(appContext))
             val state = controller.readState()
             AutoOffManager(appContext, prefs).resync(state.adbEnabled)
-            controller.syncKeepAwakeWithUsb(prefs.keepAwakeOnUsb)
+            controller.syncKeepAwakeWithUsb(
+                keepAwakeOnUsb = prefs.keepAwakeOnUsb,
+                mode = prefs.keepAwakeMode,
+                usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(appContext),
+            )
             QuickSurfaceHelper.syncAllSurfaces(appContext)
             if (AppWatcherService.shouldRun(appContext)) {
                 AppWatcherService.sync(appContext)

@@ -28,6 +28,17 @@ enum class AppRuleMode(val key: String) {
     }
 }
 
+/** Which power sources keep the screen awake while USB Debugging is enabled. */
+enum class KeepAwakeMode(val key: String, val baseMask: Int) {
+    USB_ONLY("usb_only", SettingsKeys.STAY_ON_MASK_USB_ONLY),
+    ALL_CHARGERS("all", SettingsKeys.STAY_ON_MASK_ALL_CHARGERS);
+
+    companion object {
+        fun fromKey(raw: String?): KeepAwakeMode =
+            entries.firstOrNull { it.key == raw } ?: USB_ONLY
+    }
+}
+
 /** Persistent preferences stored in private SharedPreferences. */
 class AppPreferences(context: Context) {
 
@@ -67,6 +78,12 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_KEEP_AWAKE_ON_USB, false)
         set(value) {
             prefs.edit().putBoolean(KEY_KEEP_AWAKE_ON_USB, value).apply()
+        }
+
+    var keepAwakeMode: KeepAwakeMode
+        get() = KeepAwakeMode.fromKey(prefs.getString(KEY_KEEP_AWAKE_MODE, KeepAwakeMode.USB_ONLY.key))
+        set(value) {
+            prefs.edit().putString(KEY_KEEP_AWAKE_MODE, value.key).apply()
         }
 
     var safeLaunchPackages: List<String>
@@ -354,6 +371,7 @@ class AppPreferences(context: Context) {
         private const val KEY_AUTO_OFF_MINUTES = "auto_off_minutes"
         private const val KEY_AUTO_OFF_TARGET_AT_MS = "auto_off_target_at_ms"
         private const val KEY_KEEP_AWAKE_ON_USB = "keep_awake_on_usb"
+        private const val KEY_KEEP_AWAKE_MODE = "keep_awake_mode"
         private const val KEY_SAFE_LAUNCH_PACKAGES = "safe_launch_packages"
         private const val KEY_AUTO_APP_RULES_ENABLED = "auto_app_rules_enabled"
         private const val KEY_AUTO_RESTORE_ON_EXIT = "auto_restore_on_exit"

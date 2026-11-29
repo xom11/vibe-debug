@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import io.github.xom11.vibedebug.BuildConfig
 import io.github.xom11.vibedebug.R
 import io.github.xom11.vibedebug.data.DeviceDiagnostics
+import io.github.xom11.vibedebug.data.KeepAwakeMode
 import io.github.xom11.vibedebug.data.ThemePreference
 import io.github.xom11.vibedebug.model.DevState
 import io.github.xom11.vibedebug.model.OemBrand
@@ -58,6 +59,7 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 
 private val AUTO_OFF_OPTIONS = listOf(15, 30, 60)
+private val KEEP_AWAKE_MODE_OPTIONS = listOf(KeepAwakeMode.USB_ONLY, KeepAwakeMode.ALL_CHARGERS)
 private val THEME_OPTIONS = listOf(ThemePreference.SYSTEM, ThemePreference.DARK, ThemePreference.LIGHT)
 private val LANGUAGE_TAGS = listOf("", "vi", "en")
 
@@ -69,6 +71,7 @@ fun SetupTab(
     autoOffEnabled: Boolean,
     autoOffMinutes: Int,
     keepAwakeOnUsb: Boolean = false,
+    keepAwakeMode: KeepAwakeMode = KeepAwakeMode.USB_ONLY,
     themePreference: ThemePreference,
     autoJumpEnabled: Boolean,
     onOpenBuildNumberScreen: () -> Unit,
@@ -76,6 +79,7 @@ fun SetupTab(
     onAutoOffEnabledChanged: (Boolean) -> Unit,
     onAutoOffMinutesChanged: (Int) -> Unit,
     onKeepAwakeOnUsbChanged: (Boolean) -> Unit = {},
+    onKeepAwakeModeChanged: (KeepAwakeMode) -> Unit = {},
     onThemePreferenceChanged: (ThemePreference) -> Unit,
     onAutoJumpChanged: (Boolean) -> Unit,
 ) {
@@ -278,6 +282,68 @@ fun SetupTab(
                     ),
                     enabled = canUseAutoOff,
                 )
+                AnimatedVisibility(visible = keepAwakeOnUsb && canUseAutoOff) {
+                    val modeOptions = KEEP_AWAKE_MODE_OPTIONS.map {
+                        stringResource(
+                            if (it == KeepAwakeMode.USB_ONLY) R.string.usb_awake_mode_usb_only
+                            else R.string.usb_awake_mode_all_chargers
+                        )
+                    }
+                    val selectedModeIndex = KEEP_AWAKE_MODE_OPTIONS.indexOf(keepAwakeMode).coerceAtLeast(0)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (adaptive.canFitSideBySideSubCards) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.usb_awake_mode_label),
+                                    fontSize = 13.sp,
+                                    color = palette.muted,
+                                )
+                                SegmentedControl(
+                                    options = modeOptions,
+                                    selectedIndex = selectedModeIndex,
+                                    onSelect = { index -> onKeepAwakeModeChanged(KEEP_AWAKE_MODE_OPTIONS[index]) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("seg_keep_awake_mode"),
+                                    height = 36.dp,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = stringResource(R.string.usb_awake_mode_label),
+                                fontSize = 13.sp,
+                                color = palette.muted,
+                            )
+                            SegmentedControl(
+                                options = modeOptions,
+                                selectedIndex = selectedModeIndex,
+                                onSelect = { index -> onKeepAwakeModeChanged(KEEP_AWAKE_MODE_OPTIONS[index]) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("seg_keep_awake_mode"),
+                                height = 36.dp,
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                if (keepAwakeMode == KeepAwakeMode.USB_ONLY) R.string.usb_awake_mode_usb_hint
+                                else R.string.usb_awake_mode_all_hint
+                            ),
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            color = palette.muted,
+                        )
+                    }
+                }
                 RowDivider()
                 SwitchRow(
                     title = stringResource(R.string.auto_off_title),

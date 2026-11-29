@@ -242,6 +242,7 @@ object SafeLaunchHelper {
             controller = controller,
             detector = detector,
             autoOffManager = AutoOffManager(appContext, prefs),
+            isUsbAdbOverAc = { AppWatcherService.isUsbAdbOverAcActive(appContext) },
             onSurfaceSync = { QuickSurfaceHelper.syncAllSurfaces(appContext) },
         )
         val recordHold = prefs.autoAppRulesEnabled && detector.hasUsageAccess()

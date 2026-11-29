@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -34,6 +33,7 @@ import io.github.xom11.vibedebug.data.AndroidSettingsGateway
 import io.github.xom11.vibedebug.data.AppPreferences
 import io.github.xom11.vibedebug.data.AutoOffManager
 import io.github.xom11.vibedebug.data.DevSettingsController
+import io.github.xom11.vibedebug.data.KeepAwakeMode
 import io.github.xom11.vibedebug.data.WirelessSwitchResult
 import io.github.xom11.vibedebug.debug.DebugPreviewConfig
 import io.github.xom11.vibedebug.model.OemBrandDetector
@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
             var autoOffMinutes by remember { mutableIntStateOf(preferences.autoOffMinutes) }
             var autoOffTargetAtMs by remember { mutableLongStateOf(preferences.autoOffTargetAtMs) }
             var keepAwakeOnUsb by remember { mutableStateOf(preferences.keepAwakeOnUsb) }
+            var keepAwakeMode by remember { mutableStateOf(preferences.keepAwakeMode) }
             var safeLaunchPackages by remember { mutableStateOf(preferences.safeLaunchPackages) }
             var autoAppRulesEnabled by remember { mutableStateOf(preferences.autoAppRulesEnabled) }
             var autoRestoreOnExit by remember { mutableStateOf(preferences.autoRestoreOnExit) }
@@ -117,7 +118,17 @@ class MainActivity : ComponentActivity() {
                 autoAppRulesEnabled = preferences.autoAppRulesEnabled
                 autoRestoreOnExit = preferences.autoRestoreOnExit
                 safeLaunchPackages = preferences.safeLaunchPackages
+                keepAwakeOnUsb = preferences.keepAwakeOnUsb
+                keepAwakeMode = preferences.keepAwakeMode
                 hasUsageAccess = foregroundDetector.hasUsageAccess()
+            }
+
+            val syncKeepAwake = {
+                controller.syncKeepAwakeWithUsb(
+                    keepAwakeOnUsb = preferences.keepAwakeOnUsb,
+                    mode = preferences.keepAwakeMode,
+                    usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(applicationContext),
+                )
             }
 
             val schedulePostPinRefresh: () -> Unit = {
@@ -160,7 +171,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val refreshLiveState = {
-                controller.syncKeepAwakeWithUsb(preferences.keepAwakeOnUsb)
+                syncKeepAwake()
                 val updated = controller.readState()
                 liveState = updated
                 livePermission = controller.hasWritePermission()
@@ -261,16 +272,6 @@ class MainActivity : ComponentActivity() {
                 autoOffTargetAtMs
             }
 
-            val keepScreenAwakeNow = !effectiveState.blockedByPolicy &&
-                ((keepAwakeOnUsb && effectiveState.adbEnabled) || effectiveState.keepAwakeEnabled)
-            LaunchedEffect(keepScreenAwakeNow) {
-                if (keepScreenAwakeNow) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                }
-            }
-
             LaunchedEffect(
                 preview,
                 autoJumpEnabled,
@@ -330,6 +331,7 @@ class MainActivity : ComponentActivity() {
                     autoOffMinutes = autoOffMinutes,
                     autoOffTargetAtMs = effectiveAutoOffTargetAtMs,
                     keepAwakeOnUsb = keepAwakeOnUsb,
+                    keepAwakeMode = keepAwakeMode,
                     themePreference = themePreference,
                     safeLaunchPackages = safeLaunchPackages,
                     autoAppRulesEnabled = autoAppRulesEnabled,
@@ -396,10 +398,18 @@ class MainActivity : ComponentActivity() {
                             previewState = sim.copy(keepAwakeEnabled = enabled && sim.adbEnabled)
                         } else {
                             if (enabled) {
-                                controller.syncKeepAwakeWithUsb(true)
+                                syncKeepAwake()
                             } else {
                                 controller.setKeepAwake(false)
                             }
+                            refreshLiveState()
+                        }
+                    },
+                    onKeepAwakeModeChanged = { mode ->
+                        keepAwakeMode = mode
+                        preferences.keepAwakeMode = mode
+                        if (previewState == null && keepAwakeOnUsb) {
+                            syncKeepAwake()
                             refreshLiveState()
                         }
                     },
@@ -528,7 +538,7 @@ class MainActivity : ComponentActivity() {
                             preferences.clearRuleHold()
                             if (controller.setUsbDebugging(enabled)) {
                                 autoOffManager.scheduleIfEnabled(controller.readState().adbEnabled)
-                                controller.syncKeepAwakeWithUsb(preferences.keepAwakeOnUsb)
+                                syncKeepAwake()
                             }
                             refreshLiveState()
                         }
@@ -607,7 +617,7 @@ class MainActivity : ComponentActivity() {
                             if (controller.setDeveloperOptions(enabled) && !enabled) {
                                 autoOffManager.cancel()
                             }
-                            controller.syncKeepAwakeWithUsb(preferences.keepAwakeOnUsb)
+                            syncKeepAwake()
                             refreshLiveState()
                         }
                     },

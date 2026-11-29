@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.xom11.vibedebug.R
+import io.github.xom11.vibedebug.data.KeepAwakeMode
 import io.github.xom11.vibedebug.data.ThemePreference
 import io.github.xom11.vibedebug.model.DevState
 import io.github.xom11.vibedebug.model.OemBrand
@@ -78,6 +79,7 @@ fun UsbDebugScreen(
     autoOffMinutes: Int,
     autoOffTargetAtMs: Long,
     keepAwakeOnUsb: Boolean = false,
+    keepAwakeMode: KeepAwakeMode = KeepAwakeMode.USB_ONLY,
     themePreference: ThemePreference,
     safeLaunchPackages: List<String>,
     autoAppRulesEnabled: Boolean = false,
@@ -98,6 +100,7 @@ fun UsbDebugScreen(
     onAutoOffEnabledChanged: (Boolean) -> Unit,
     onAutoOffMinutesChanged: (Int) -> Unit,
     onKeepAwakeOnUsbChanged: (Boolean) -> Unit = {},
+    onKeepAwakeModeChanged: (KeepAwakeMode) -> Unit = {},
     onThemePreferenceChanged: (ThemePreference) -> Unit,
     onAddSafeLaunchPackage: (String) -> Unit,
     onAddSafeLaunchPackages: (List<String>) -> Unit = { pkgs -> pkgs.forEach(onAddSafeLaunchPackage) },
@@ -276,6 +279,7 @@ fun UsbDebugScreen(
                                     autoOffMinutes = autoOffMinutes,
                                     autoOffTargetAtMs = autoOffTargetAtMs,
                                     keepAwakeOnUsb = keepAwakeOnUsb,
+                                    keepAwakeMode = keepAwakeMode,
                                     wirelessWifiWarning = wirelessWifiWarning,
                                     onRefreshState = onRefreshState,
                                     onNavigateTab = { currentTab = it },
@@ -335,6 +339,7 @@ fun UsbDebugScreen(
                                     autoOffEnabled = autoOffEnabled,
                                     autoOffMinutes = autoOffMinutes,
                                     keepAwakeOnUsb = keepAwakeOnUsb,
+                                    keepAwakeMode = keepAwakeMode,
                                     themePreference = themePreference,
                                     autoJumpEnabled = autoJumpEnabled,
                                     onOpenBuildNumberScreen = onOpenBuildNumberScreen,
@@ -342,6 +347,7 @@ fun UsbDebugScreen(
                                     onAutoOffEnabledChanged = onAutoOffEnabledChanged,
                                     onAutoOffMinutesChanged = onAutoOffMinutesChanged,
                                     onKeepAwakeOnUsbChanged = onKeepAwakeOnUsbChanged,
+                                    onKeepAwakeModeChanged = onKeepAwakeModeChanged,
                                     onThemePreferenceChanged = onThemePreferenceChanged,
                                     onAutoJumpChanged = onAutoJumpChanged,
                                 )

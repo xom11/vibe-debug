@@ -112,10 +112,16 @@
     <string name="awake_off">Off</string>
     <string name="awake_mode_a_hint">Open Settings</string>
     <string name="usb_awake_card_title">Awake on USB Debug</string>
-    <string name="usb_awake_sub_active">Active · Screen stays unlocked</string>
+    <string name="usb_awake_sub_active">Active · All chargers</string>
+    <string name="usb_awake_sub_active_usb">Active · USB port only</string>
     <string name="usb_awake_sub_armed">Auto when USB Debug is on</string>
     <string name="usb_awake_setup_title">Keep screen awake while USB Debugging</string>
-    <string name="usb_awake_setup_subtitle">Prevents screen sleep and lock while plugged in with USB Debugging ON, then restores normal sleep when USB Debugging turns OFF.</string>
+    <string name="usb_awake_setup_subtitle">Keeps the screen awake while USB Debugging is ON (skips wall/wireless chargers by default), then restores normal sleep when USB Debugging turns OFF.</string>
+    <string name="usb_awake_mode_label">Keep awake on</string>
+    <string name="usb_awake_mode_usb_only">USB port only</string>
+    <string name="usb_awake_mode_all_chargers">All chargers</string>
+    <string name="usb_awake_mode_usb_hint">Wall and wireless chargers still let the screen sleep normally.</string>
+    <string name="usb_awake_mode_all_hint">Stays awake on USB, wall AC, and wireless chargers while USB Debugging is ON.</string>
 
     <!-- OEM Unlock Guide (State A1: Unprivileged & Dev OFF) -->
     <string name="guide_card_title">Unlock Guide for %1$s</string>

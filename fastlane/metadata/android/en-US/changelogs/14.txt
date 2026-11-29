@@ -1,0 +1,4 @@
+• Keep Awake while USB Debugging now defaults to USB port only (mask 2), so wall AC and wireless chargers let the screen sleep normally
+• Added a Power Source selector in Setup (USB port only vs All chargers) with automatic migration from legacy mask 7
+• Added live USB-C PD ADB awareness in the watcher so high-power laptop USB-C ports still stay awake while debugging and revert immediately on unplug
+• Removed unconditional screen-on flag inside the app window

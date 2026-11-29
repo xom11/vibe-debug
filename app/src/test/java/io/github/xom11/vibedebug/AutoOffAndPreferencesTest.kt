@@ -7,11 +7,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
+import android.os.BatteryManager
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import io.github.xom11.vibedebug.data.AppPreferences
 import io.github.xom11.vibedebug.data.AutoOffManager
+import io.github.xom11.vibedebug.data.KeepAwakeMode
 import io.github.xom11.vibedebug.data.ThemePreference
+import io.github.xom11.vibedebug.data.UsbConnectionInspector
 import io.github.xom11.vibedebug.rules.BootCompletedReceiver
 import org.robolectric.Shadows
 import org.junit.Assert.assertEquals
@@ -128,6 +131,57 @@ class AutoOffAndPreferencesTest {
         assertTrue(AppPreferences(context).keepAwakeOnUsb)
         prefs.keepAwakeOnUsb = false
         assertFalse(AppPreferences(context).keepAwakeOnUsb)
+    }
+
+    @Test
+    fun `keepAwakeMode defaults to USB_ONLY and resolves persisted keys safely`() {
+        assertEquals(KeepAwakeMode.USB_ONLY, prefs.keepAwakeMode)
+        assertEquals(KeepAwakeMode.USB_ONLY, KeepAwakeMode.fromKey(null))
+        assertEquals(KeepAwakeMode.USB_ONLY, KeepAwakeMode.fromKey("unknown"))
+
+        prefs.keepAwakeMode = KeepAwakeMode.ALL_CHARGERS
+        assertEquals(KeepAwakeMode.ALL_CHARGERS, AppPreferences(context).keepAwakeMode)
+
+        prefs.keepAwakeMode = KeepAwakeMode.USB_ONLY
+        assertEquals(KeepAwakeMode.USB_ONLY, AppPreferences(context).keepAwakeMode)
+    }
+
+    @Test
+    fun `UsbConnectionInspector distinguishes active USB ADB and AC charging combinations`() {
+        assertFalse(UsbConnectionInspector.isUsbAdbConnected(null))
+        assertFalse(UsbConnectionInspector.isAcPowered(null))
+
+        val usbAdbIntent = Intent(UsbConnectionInspector.ACTION_USB_STATE).apply {
+            putExtra(UsbConnectionInspector.EXTRA_CONNECTED, true)
+            putExtra(UsbConnectionInspector.EXTRA_CONFIGURED, true)
+            putExtra(UsbConnectionInspector.EXTRA_ADB, true)
+        }
+        assertTrue(UsbConnectionInspector.isUsbAdbConnected(usbAdbIntent))
+
+        val mtpOnlyIntent = Intent(UsbConnectionInspector.ACTION_USB_STATE).apply {
+            putExtra(UsbConnectionInspector.EXTRA_CONNECTED, true)
+            putExtra(UsbConnectionInspector.EXTRA_CONFIGURED, true)
+            putExtra(UsbConnectionInspector.EXTRA_ADB, false)
+        }
+        assertFalse(UsbConnectionInspector.isUsbAdbConnected(mtpOnlyIntent))
+
+        val disconnectedIntent = Intent(UsbConnectionInspector.ACTION_USB_STATE).apply {
+            putExtra(UsbConnectionInspector.EXTRA_CONNECTED, false)
+            putExtra(UsbConnectionInspector.EXTRA_CONFIGURED, true)
+            putExtra(UsbConnectionInspector.EXTRA_ADB, true)
+        }
+        assertFalse(UsbConnectionInspector.isUsbAdbConnected(disconnectedIntent))
+
+        val acBattery = Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(
+            BatteryManager.EXTRA_PLUGGED,
+            BatteryManager.BATTERY_PLUGGED_AC,
+        )
+        val usbBattery = Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(
+            BatteryManager.EXTRA_PLUGGED,
+            BatteryManager.BATTERY_PLUGGED_USB,
+        )
+        assertTrue(UsbConnectionInspector.isAcPowered(acBattery))
+        assertFalse(UsbConnectionInspector.isAcPowered(usbBattery))
     }
 
     @Test

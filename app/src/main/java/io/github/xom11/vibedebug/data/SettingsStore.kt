@@ -2,8 +2,11 @@ package io.github.xom11.vibedebug.data
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.os.BatteryManager
 import android.os.Build
 import android.os.UserManager
 import android.provider.Settings
@@ -16,7 +19,47 @@ object SettingsKeys {
     const val ADB_WIFI_ENABLED: String = "adb_wifi_enabled"
     const val STAY_ON_WHILE_PLUGGED_IN: String = Settings.Global.STAY_ON_WHILE_PLUGGED_IN
     const val WIFI_ON: String = Settings.Global.WIFI_ON
-    const val STAY_ON_MASK: Int = 7
+    const val STAY_ON_MASK_USB_ONLY: Int = BatteryManager.BATTERY_PLUGGED_USB // 2
+    const val STAY_ON_MASK_USB_AND_AC: Int =
+        BatteryManager.BATTERY_PLUGGED_AC or BatteryManager.BATTERY_PLUGGED_USB // 3
+    const val STAY_ON_MASK_ALL_CHARGERS: Int =
+        BatteryManager.BATTERY_PLUGGED_AC or
+            BatteryManager.BATTERY_PLUGGED_USB or
+            BatteryManager.BATTERY_PLUGGED_WIRELESS // 7
+    const val STAY_ON_MASK: Int = STAY_ON_MASK_USB_ONLY
+}
+
+/** Inspects sticky USB and battery state to distinguish wall charging from active USB/ADB connections. */
+object UsbConnectionInspector {
+    const val ACTION_USB_STATE: String = "android.hardware.usb.action.USB_STATE"
+    const val EXTRA_CONNECTED: String = "connected"
+    const val EXTRA_CONFIGURED: String = "configured"
+    const val EXTRA_ADB: String = "adb"
+
+    fun isUsbAdbConnected(usbStateIntent: Intent?): Boolean {
+        if (usbStateIntent == null) return false
+        return usbStateIntent.getBooleanExtra(EXTRA_CONNECTED, false) &&
+            usbStateIntent.getBooleanExtra(EXTRA_CONFIGURED, false) &&
+            usbStateIntent.getBooleanExtra(EXTRA_ADB, false)
+    }
+
+    fun isAcPowered(batteryIntent: Intent?): Boolean {
+        if (batteryIntent == null) return false
+        return (batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) and BatteryManager.BATTERY_PLUGGED_AC) != 0
+    }
+
+    fun isUsbAdbOverAc(context: Context, latestUsbState: Intent? = null): Boolean {
+        val appContext = context.applicationContext ?: context
+        val usbIntent = latestUsbState ?: readStickyBroadcast(appContext, ACTION_USB_STATE)
+        if (!isUsbAdbConnected(usbIntent)) return false
+        val batteryIntent = readStickyBroadcast(appContext, Intent.ACTION_BATTERY_CHANGED)
+        return isAcPowered(batteryIntent)
+    }
+
+    private fun readStickyBroadcast(context: Context, action: String): Intent? =
+        runCatching {
+            ContextCompat.registerReceiver(context, null, IntentFilter(action), ContextCompat.RECEIVER_EXPORTED)
+        }.getOrNull()
 }
 
 enum class WirelessSwitchResult {
@@ -41,12 +84,14 @@ interface SettingsGateway {
     fun isAdbEnabled(): Boolean
     fun isWirelessAdbEnabled(): Boolean
     fun isKeepAwakeEnabled(): Boolean = false
+    fun getKeepAwakeMask(): Int = if (isKeepAwakeEnabled()) SettingsKeys.STAY_ON_MASK else 0
     fun isWifiEnabled(): Boolean = true
     fun isDebuggingBlockedByPolicy(): Boolean = false
     fun putDevOptionsEnabled(enabled: Boolean): Boolean
     fun putAdbEnabled(enabled: Boolean): Boolean
     fun putWirelessAdbEnabled(enabled: Boolean): Boolean
     fun putKeepAwakeEnabled(enabled: Boolean): Boolean = false
+    fun putKeepAwakeMask(mask: Int): Boolean = putKeepAwakeEnabled(mask != 0)
 }
 
 /** Gateway backed by Android [Settings.Global] and [UserManager]. */
@@ -71,8 +116,9 @@ class AndroidSettingsGateway(private val context: Context) : SettingsGateway {
         return readGlobalInt(SettingsKeys.ADB_WIFI_ENABLED) == 1
     }
 
-    override fun isKeepAwakeEnabled(): Boolean =
-        readGlobalInt(SettingsKeys.STAY_ON_WHILE_PLUGGED_IN) != 0
+    override fun getKeepAwakeMask(): Int = readGlobalInt(SettingsKeys.STAY_ON_WHILE_PLUGGED_IN)
+
+    override fun isKeepAwakeEnabled(): Boolean = getKeepAwakeMask() != 0
 
     override fun isWifiEnabled(): Boolean =
         try {
@@ -101,11 +147,11 @@ class AndroidSettingsGateway(private val context: Context) : SettingsGateway {
         return writeGlobalInt(SettingsKeys.ADB_WIFI_ENABLED, if (enabled) 1 else 0)
     }
 
+    override fun putKeepAwakeMask(mask: Int): Boolean =
+        writeGlobalInt(SettingsKeys.STAY_ON_WHILE_PLUGGED_IN, mask.coerceAtLeast(0))
+
     override fun putKeepAwakeEnabled(enabled: Boolean): Boolean =
-        writeGlobalInt(
-            SettingsKeys.STAY_ON_WHILE_PLUGGED_IN,
-            if (enabled) SettingsKeys.STAY_ON_MASK else 0
-        )
+        putKeepAwakeMask(if (enabled) SettingsKeys.STAY_ON_MASK else 0)
 
     /** Registers [observer] on all developer setting keys supported by this device. */
     fun registerObserver(observer: ContentObserver) {
@@ -205,17 +251,42 @@ class DevSettingsController(private val gateway: SettingsGateway) {
         return gateway.putDevOptionsEnabled(false)
     }
 
-    fun setKeepAwake(enabled: Boolean): Boolean {
+    fun resolveKeepAwakeMask(
+        keepAwakeOnUsb: Boolean,
+        adbEnabled: Boolean,
+        blockedByPolicy: Boolean,
+        mode: KeepAwakeMode = KeepAwakeMode.USB_ONLY,
+        usbAdbOverAc: Boolean = false,
+    ): Int {
+        if (!keepAwakeOnUsb || !adbEnabled || blockedByPolicy) return 0
+        return when (mode) {
+            KeepAwakeMode.ALL_CHARGERS -> SettingsKeys.STAY_ON_MASK_ALL_CHARGERS
+            KeepAwakeMode.USB_ONLY ->
+                if (usbAdbOverAc) SettingsKeys.STAY_ON_MASK_USB_AND_AC else SettingsKeys.STAY_ON_MASK_USB_ONLY
+        }
+    }
+
+    fun setKeepAwake(enabled: Boolean, mode: KeepAwakeMode = KeepAwakeMode.USB_ONLY): Boolean {
         if (!gateway.hasWriteSecureSettings()) return false
-        return gateway.putKeepAwakeEnabled(enabled)
+        return gateway.putKeepAwakeMask(if (enabled) mode.baseMask else 0)
     }
 
     /** Syncs STAY_ON_WHILE_PLUGGED_IN to match active USB Debugging when [keepAwakeOnUsb] is armed. */
-    fun syncKeepAwakeWithUsb(keepAwakeOnUsb: Boolean) {
+    fun syncKeepAwakeWithUsb(
+        keepAwakeOnUsb: Boolean,
+        mode: KeepAwakeMode = KeepAwakeMode.USB_ONLY,
+        usbAdbOverAc: Boolean = false,
+    ) {
         if (!keepAwakeOnUsb || !gateway.hasWriteSecureSettings()) return
-        val shouldStayOn = gateway.isAdbEnabled() && !gateway.isDebuggingBlockedByPolicy()
-        if (gateway.isKeepAwakeEnabled() != shouldStayOn) {
-            gateway.putKeepAwakeEnabled(shouldStayOn)
+        val desiredMask = resolveKeepAwakeMask(
+            keepAwakeOnUsb = true,
+            adbEnabled = gateway.isAdbEnabled(),
+            blockedByPolicy = gateway.isDebuggingBlockedByPolicy(),
+            mode = mode,
+            usbAdbOverAc = usbAdbOverAc,
+        )
+        if (gateway.getKeepAwakeMask() != desiredMask) {
+            gateway.putKeepAwakeMask(desiredMask)
         }
     }
 

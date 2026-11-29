@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.os.BatteryManager
 import android.os.Process
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -16,7 +17,10 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.xom11.vibedebug.data.AppPreferences
 import io.github.xom11.vibedebug.data.AppRuleMode
 import io.github.xom11.vibedebug.data.DevSettingsController
+import io.github.xom11.vibedebug.data.KeepAwakeMode
 import io.github.xom11.vibedebug.data.SettingsGateway
+import io.github.xom11.vibedebug.data.SettingsKeys
+import io.github.xom11.vibedebug.data.UsbConnectionInspector
 import io.github.xom11.vibedebug.rules.AppRuleEngine
 import io.github.xom11.vibedebug.rules.AppWatcherService
 import io.github.xom11.vibedebug.rules.ForegroundAppDetector
@@ -883,5 +887,104 @@ class AppRuleEngineTest {
         } finally {
             serviceController.destroy()
         }
+    }
+
+    @Test
+    fun `AppWatcherService temporarily expands stay_on from 2 to 3 during USB-C PD ADB session and reverts on disconnect and destroy`() {
+        val app = context as Application
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.WRITE_SECURE_SETTINGS,
+            Manifest.permission.PACKAGE_USAGE_STATS,
+            Manifest.permission.BROADCAST_STICKY,
+        )
+        val appOps = context.getSystemService(AppOpsManager::class.java)
+        Shadows.shadowOf(appOps).setMode(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            context.packageName,
+            AppOpsManager.MODE_ALLOWED,
+        )
+
+        Settings.Global.putInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1)
+        Settings.Global.putInt(context.contentResolver, Settings.Global.ADB_ENABLED, 1)
+        Settings.Global.putInt(
+            context.contentResolver,
+            Settings.Global.STAY_ON_WHILE_PLUGGED_IN,
+            SettingsKeys.STAY_ON_MASK_ALL_CHARGERS,
+        )
+        prefs.autoAppRulesEnabled = true
+        prefs.keepAwakeOnUsb = true
+        prefs.keepAwakeMode = KeepAwakeMode.USB_ONLY
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+
+        val batteryAc = Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(
+            BatteryManager.EXTRA_PLUGGED,
+            BatteryManager.BATTERY_PLUGGED_AC,
+        )
+        @Suppress("DEPRECATION")
+        context.sendStickyBroadcast(batteryAc)
+
+        val usbDisconnected = Intent(UsbConnectionInspector.ACTION_USB_STATE).apply {
+            putExtra(UsbConnectionInspector.EXTRA_CONNECTED, false)
+            putExtra(UsbConnectionInspector.EXTRA_CONFIGURED, false)
+            putExtra(UsbConnectionInspector.EXTRA_ADB, false)
+        }
+        @Suppress("DEPRECATION")
+        context.sendStickyBroadcast(usbDisconnected)
+
+        val serviceController = Robolectric.buildService(AppWatcherService::class.java)
+            .create()
+            .startCommand(0, 1)
+        val service = serviceController.get()
+        try {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue(service.awaitWorkerIdleForTest())
+            // Migrates legacy mask 7 down to 2 when only wall AC / disconnected USB is present.
+            assertEquals(
+                SettingsKeys.STAY_ON_MASK_USB_ONLY,
+                Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0),
+            )
+
+            // Active USB-C PD laptop session: AC plugged + USB ADB connected & configured -> expands to 3.
+            val usbAdbConnected = Intent(UsbConnectionInspector.ACTION_USB_STATE).apply {
+                putExtra(UsbConnectionInspector.EXTRA_CONNECTED, true)
+                putExtra(UsbConnectionInspector.EXTRA_CONFIGURED, true)
+                putExtra(UsbConnectionInspector.EXTRA_ADB, true)
+            }
+            @Suppress("DEPRECATION")
+            context.sendStickyBroadcast(usbAdbConnected)
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue(service.awaitWorkerIdleForTest())
+            assertEquals(
+                SettingsKeys.STAY_ON_MASK_USB_AND_AC,
+                Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0),
+            )
+
+            // Disconnecting USB drops mask immediately back to 2.
+            @Suppress("DEPRECATION")
+            context.sendStickyBroadcast(usbDisconnected)
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue(service.awaitWorkerIdleForTest())
+            assertEquals(
+                SettingsKeys.STAY_ON_MASK_USB_ONLY,
+                Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0),
+            )
+
+            // Re-establish 3 and verify onDestroy reverts 3 -> 2 cleanly.
+            @Suppress("DEPRECATION")
+            context.sendStickyBroadcast(usbAdbConnected)
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue(service.awaitWorkerIdleForTest())
+            assertEquals(
+                SettingsKeys.STAY_ON_MASK_USB_AND_AC,
+                Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0),
+            )
+        } finally {
+            serviceController.destroy()
+        }
+        assertEquals(
+            SettingsKeys.STAY_ON_MASK_USB_ONLY,
+            Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0),
+        )
     }
 }

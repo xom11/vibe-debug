@@ -25,8 +25,10 @@ import io.github.xom11.vibedebug.data.AndroidSettingsGateway
 import io.github.xom11.vibedebug.data.AppPreferences
 import io.github.xom11.vibedebug.data.AutoOffManager
 import io.github.xom11.vibedebug.data.DevSettingsController
+import io.github.xom11.vibedebug.data.KeepAwakeMode
 import io.github.xom11.vibedebug.data.WirelessSwitchResult
 import io.github.xom11.vibedebug.model.DevState
+import io.github.xom11.vibedebug.rules.AppWatcherService
 import io.github.xom11.vibedebug.shortcut.QuickSurfaceHelper
 import io.github.xom11.vibedebug.shortcut.ShortcutDispatchActivity
 import java.util.Date
@@ -95,7 +97,11 @@ class UsbDebugWidgetProvider : AppWidgetProvider() {
                 val prefs = AppPreferences(appContext)
                 prefs.clearRuleHold()
                 AutoOffManager(appContext, prefs).scheduleIfEnabled(controller.readState().adbEnabled)
-                controller.syncKeepAwakeWithUsb(prefs.keepAwakeOnUsb)
+                controller.syncKeepAwakeWithUsb(
+                    keepAwakeOnUsb = prefs.keepAwakeOnUsb,
+                    mode = prefs.keepAwakeMode,
+                    usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(appContext),
+                )
             }
         }
         QuickSurfaceHelper.syncAllSurfaces(appContext)
@@ -395,7 +401,10 @@ class UsbDebugWidgetProvider : AppWidgetProvider() {
                 context.getString(R.string.widget_hub_sub_auto_off, formatted)
             }
             privileged && usbActive && prefs.keepAwakeOnUsb ->
-                context.getString(R.string.usb_awake_sub_active)
+                context.getString(
+                    if (prefs.keepAwakeMode == KeepAwakeMode.USB_ONLY) R.string.usb_awake_sub_active_usb
+                    else R.string.usb_awake_sub_active
+                )
             privileged -> context.getString(R.string.widget_hub_sub_ready)
             !state.devOptionsEnabled -> context.getString(R.string.widget_sub_dev_unlock)
             else -> context.getString(R.string.widget_hub_sub_mode_a)
@@ -476,7 +485,11 @@ class WidgetToggleReceiver : BroadcastReceiver() {
                 val prefs = AppPreferences(appContext)
                 val controller = DevSettingsController(AndroidSettingsGateway(appContext))
                 AutoOffManager(appContext, prefs).resync(controller.readState().adbEnabled)
-                controller.syncKeepAwakeWithUsb(prefs.keepAwakeOnUsb)
+                controller.syncKeepAwakeWithUsb(
+                    keepAwakeOnUsb = prefs.keepAwakeOnUsb,
+                    mode = prefs.keepAwakeMode,
+                    usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(appContext),
+                )
                 QuickSurfaceHelper.syncAllSurfaces(appContext)
             }
         }

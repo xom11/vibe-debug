@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.xom11.vibedebug.R
+import io.github.xom11.vibedebug.data.KeepAwakeMode
 import io.github.xom11.vibedebug.model.DevState
 import android.text.format.DateFormat
 import io.github.xom11.vibedebug.model.OemBrand
@@ -72,6 +73,7 @@ fun HomeTab(
     autoOffMinutes: Int,
     autoOffTargetAtMs: Long,
     keepAwakeOnUsb: Boolean = false,
+    keepAwakeMode: KeepAwakeMode = KeepAwakeMode.USB_ONLY,
     wirelessWifiWarning: Boolean = false,
     onRefreshState: () -> Unit,
     onNavigateTab: (AppTab) -> Unit,
@@ -292,7 +294,10 @@ fun HomeTab(
         val keepAwakeActive = if (hasWritePermission) keepAwakeOnUsb else devState.keepAwakeEnabled
         val keepAwakeSubtitle = when {
             hasWritePermission && keepAwakeOnUsb && devState.adbEnabled && !devState.blockedByPolicy ->
-                stringResource(R.string.usb_awake_sub_active)
+                stringResource(
+                    if (keepAwakeMode == KeepAwakeMode.USB_ONLY) R.string.usb_awake_sub_active_usb
+                    else R.string.usb_awake_sub_active
+                )
             hasWritePermission && keepAwakeOnUsb ->
                 stringResource(R.string.usb_awake_sub_armed)
             hasWritePermission -> stringResource(R.string.awake_off)

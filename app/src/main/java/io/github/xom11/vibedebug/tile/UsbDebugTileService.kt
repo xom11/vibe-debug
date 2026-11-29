@@ -4,6 +4,7 @@ import android.service.quicksettings.Tile
 import io.github.xom11.vibedebug.R
 import io.github.xom11.vibedebug.data.AppPreferences
 import io.github.xom11.vibedebug.navigation.SettingsIntents
+import io.github.xom11.vibedebug.rules.AppWatcherService
 
 /** Quick Settings tile for USB Debugging with policy-block and auto-off countdown awareness. */
 class UsbDebugTileService : BaseDebugTileService() {
@@ -43,7 +44,11 @@ class UsbDebugTileService : BaseDebugTileService() {
                 val prefs = AppPreferences(applicationContext)
                 prefs.clearRuleHold()
                 createAutoOffManager().scheduleIfEnabled(controller.readState().adbEnabled)
-                controller.syncKeepAwakeWithUsb(prefs.keepAwakeOnUsb)
+                controller.syncKeepAwakeWithUsb(
+                    keepAwakeOnUsb = prefs.keepAwakeOnUsb,
+                    mode = prefs.keepAwakeMode,
+                    usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(applicationContext),
+                )
             }
             syncAllSurfaces()
         } else {

@@ -112,10 +112,16 @@
     <string name="awake_off">Đang tắt</string>
     <string name="awake_mode_a_hint">Mở Cài đặt</string>
     <string name="usb_awake_card_title">Giữ sáng khi gỡ lỗi</string>
-    <string name="usb_awake_sub_active">Đang giữ sáng · Không khoá máy</string>
+    <string name="usb_awake_sub_active">Đang giữ sáng · Mọi nguồn sạc</string>
+    <string name="usb_awake_sub_active_usb">Đang giữ sáng · Chỉ cổng USB</string>
     <string name="usb_awake_sub_armed">Tự bật khi cắm Gỡ lỗi USB</string>
     <string name="usb_awake_setup_title">Giữ sáng &amp; không khoá khi cắm Gỡ lỗi USB</string>
-    <string name="usb_awake_setup_subtitle">Giữ màn hình luôn sáng, không tự khoá máy khi đang bật Gỡ lỗi USB và cắm cáp; tự trả về bình thường ngay khi tắt Gỡ lỗi USB.</string>
+    <string name="usb_awake_setup_subtitle">Giữ màn hình sáng khi bật Gỡ lỗi USB (mặc định bỏ qua củ sạc tường &amp; sạc không dây), tự trả về bình thường khi tắt Gỡ lỗi USB.</string>
+    <string name="usb_awake_mode_label">Nguồn giữ sáng</string>
+    <string name="usb_awake_mode_usb_only">Chỉ cổng USB</string>
+    <string name="usb_awake_mode_all_chargers">Mọi nguồn sạc</string>
+    <string name="usb_awake_mode_usb_hint">Củ sạc tường &amp; sạc không dây vẫn tắt màn hình bình thường.</string>
+    <string name="usb_awake_mode_all_hint">Giữ sáng trên cả cổng USB, củ sạc tường và sạc không dây khi bật Gỡ lỗi USB.</string>
 
     <!-- OEM Unlock Guide (State A1: Unprivileged & Dev OFF) -->
     <string name="guide_card_title">Cách mở trên máy %1$s</string>
