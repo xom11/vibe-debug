@@ -73,9 +73,12 @@ data class DebugDisableResult(
     val prevDev: Boolean,
     val prevUsb: Boolean,
     val prevWifi: Boolean,
+    val remainingDev: Boolean,
     val remainingUsb: Boolean,
-    val anyDebugRemaining: Boolean,
-)
+    val remainingWifi: Boolean,
+) {
+    val anyDebugRemaining: Boolean get() = remainingDev || remainingUsb || remainingWifi
+}
 
 interface SettingsGateway {
     val supportsWirelessAdb: Boolean
@@ -322,8 +325,9 @@ class DevSettingsController(private val gateway: SettingsGateway) {
                 prevDev = prevDev,
                 prevUsb = prevUsb,
                 prevWifi = prevWifi,
+                remainingDev = prevDev,
                 remainingUsb = prevUsb,
-                anyDebugRemaining = prevDev || prevUsb || prevWifi,
+                remainingWifi = prevWifi,
             )
         }
 
@@ -350,8 +354,9 @@ class DevSettingsController(private val gateway: SettingsGateway) {
             prevDev = prevDev,
             prevUsb = prevUsb,
             prevWifi = prevWifi,
+            remainingDev = remainingDev,
             remainingUsb = remainingUsb,
-            anyDebugRemaining = remainingDev || remainingUsb || remainingWifi,
+            remainingWifi = remainingWifi,
         )
     }
 

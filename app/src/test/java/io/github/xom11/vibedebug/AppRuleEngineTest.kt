@@ -17,6 +17,8 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.xom11.vibedebug.data.AppPreferences
 import io.github.xom11.vibedebug.data.AppRuleMode
 import io.github.xom11.vibedebug.data.DevSettingsController
+import io.github.xom11.vibedebug.data.GuardEvent
+import io.github.xom11.vibedebug.data.GuardLog
 import io.github.xom11.vibedebug.data.KeepAwakeMode
 import io.github.xom11.vibedebug.data.SettingsGateway
 import io.github.xom11.vibedebug.data.SettingsKeys
@@ -230,6 +232,57 @@ class AppRuleEngineTest {
             .clear()
             .commit()
         prefs = AppPreferences(context)
+        prefs.guardLog.clear()
+        prefs.guardLog.enabled = true
+    }
+
+    @Test
+    fun `guard log stays bounded across instances and pausing never erases evidence`() {
+        val log = prefs.guardLog
+        log.record(GuardEvent.START)
+        repeat(GuardLog.LIMIT) {
+            log.record(if (it % 2 == 0) GuardEvent.RESTORE_PENDING else GuardEvent.RESTORE_CANCELLED)
+        }
+        log.enabled = false
+        val reopened = GuardLog(context)
+        assertFalse(reopened.enabled)
+        reopened.record(GuardEvent.STOP)
+        val entries = reopened.entries(context)
+        assertEquals(GuardLog.LIMIT, entries.size)
+        assertTrue(entries.first().contains(context.getString(R.string.guard_restore_cancelled)))
+        assertTrue(entries.last().contains(context.getString(R.string.guard_restore_pending)))
+        reopened.clear()
+        assertTrue(log.entries(context).isEmpty())
+        assertFalse(log.enabled)
+    }
+
+    @Test
+    fun `repeated permission failures do not flood the log and recovery is visible`() {
+        val detector = FakeForegroundDetector(usageAccess = false)
+        val engine = AppRuleEngine(prefs, DevSettingsController(FakeSettingsGateway()), detector)
+        prefs.autoAppRulesEnabled = true
+        prefs.addSafeLaunchPackage("example.private")
+        repeat(10) { assertFalse(engine.poll(100_000L + it * 20_000L)) }
+        detector.usageAccess = true
+        assertTrue(engine.poll(310_000L))
+        val entries = prefs.guardLog.entries(context)
+        assertEquals(2, entries.size)
+        assertTrue(entries.first().contains(context.getString(R.string.guard_access_ok)))
+        assertTrue(entries.last().contains(context.getString(R.string.guard_no_usage)))
+    }
+
+    @Test
+    fun `guard reports partial restore from actual settings rather than a successful write`() {
+        val gateway = FakeSettingsGateway()
+        val engine = AppRuleEngine(prefs, DevSettingsController(gateway), FakeForegroundDetector())
+        engine.applyRuleForPackage("example.private", AppRuleMode.DEV_OFF, recordHold = true)
+        gateway.wifiEnabled = false
+        assertTrue(engine.restoreHeldState())
+        val entries = prefs.guardLog.entries(context)
+        assertTrue(entries.first().contains(context.getString(R.string.guard_restore_failed)))
+        assertTrue(entries.first().contains("0/0/0 -> 1/1/0"))
+        assertTrue(entries.last().contains("1/1/1 -> 0/0/0"))
+        assertFalse(entries.any { "example.private" in it })
     }
 
     @Test
@@ -357,6 +410,10 @@ class AppRuleEngineTest {
         assertFalse(gateway.devOptions)
         assertFalse(gateway.adb)
         assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+        val entries = prefs.guardLog.entries(context)
+        assertTrue(entries.first().contains(context.getString(R.string.guard_restore_cancelled)))
+        assertTrue(entries[1].contains(context.getString(R.string.guard_restore_pending)))
+        assertFalse(entries.any { "vietinbank" in it || "messaging" in it })
     }
 
     @Test

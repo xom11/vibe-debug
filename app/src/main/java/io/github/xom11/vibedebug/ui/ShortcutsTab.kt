@@ -815,6 +815,7 @@ private fun AutoAppRulesCard(
     onOpenBatteryTip: () -> Unit = {},
 ) {
     val palette = AppTheme.palette
+    var showGuardLog by rememberSaveable { mutableStateOf(false) }
     val subText = when {
         !canUseAutoRules -> stringResource(R.string.auto_off_requires_one_tap)
         !autoAppRulesEnabled -> stringResource(R.string.auto_rules_sub_off)
@@ -868,7 +869,16 @@ private fun AutoAppRulesCard(
                 )
             }
         }
+        RowDivider()
+        ValueRow(
+            title = stringResource(R.string.guard_log_title),
+            value = stringResource(R.string.guard_log_view),
+            modifier = Modifier.testTag("row_guard_log"),
+            onClick = { showGuardLog = true },
+            valueColor = palette.mint,
+        )
     }
+    if (showGuardLog) GuardLogDialog { showGuardLog = false }
 }
 
 @Composable

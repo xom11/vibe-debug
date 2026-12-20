@@ -43,6 +43,7 @@ enum class KeepAwakeMode(val key: String, val baseMask: Int) {
 class AppPreferences(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    internal val guardLog by lazy { GuardLog(context.applicationContext ?: context) }
 
     var autoJumpToUsbDebugging: Boolean
         get() = prefs.getBoolean(KEY_AUTO_JUMP_USB_DEBUG, false)

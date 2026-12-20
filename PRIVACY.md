@@ -1,7 +1,7 @@
 # Privacy Policy — Vibe Debug (USB Debug Switch)
 
 **Effective date:** 2026-11-23  
-**Last updated:** 2026-11-24  
+**Last updated:** 2026-12-21<br>
 **Developer:** xom11 (<https://github.com/xom11>)  
 **Contact:** <https://github.com/xom11/vibe-debug/issues>  
 **License:** GPL-3.0-or-later  
@@ -16,7 +16,8 @@
    - `android.permission.WRITE_SECURE_SETTINGS` (optional, granted manually by the user via ADB or Shizuku) is used strictly to flip those local developer flags when you explicitly tap a toggle, Quick Settings tile, Home Screen widget, Clean Launch shortcut, when your configured local Auto-Off timer expires, or when your optional on-device per-app rules are active.
 3. **Optional On-Device Per-App Auto Watcher (`PACKAGE_USAGE_STATS` & `FOREGROUND_SERVICE_SPECIAL_USE`):**
    - Disabled by default. Only when you explicitly enable *"Auto-turn off when opening apps"* and grant Usage Access does Vibe Debug check the current foreground package on-device (pausing automatically while the screen is off) so debugging turns off while your chosen strict apps are open and restores afterward.
-   - Foreground package checks never use `AccessibilityService`, and no usage history is ever stored, logged, or sent off-device.
+   - Foreground checks never use `AccessibilityService`. The app does not save a history of foreground packages or activities.
+   - The App Guard log is on by default and keeps up to 100 recent diagnostic events in private local storage: timestamps, service and permission status, and debugging switch changes including restoration. It does not record app names, screen contents, credentials, or exception messages. In *Shortcuts → App Guard log*, you can pause recording, clear the log, or copy it to the clipboard. Nothing is uploaded.
 4. **Installed App Visibility & On-Device Anti-Debug Scanning (`ACTION_MAIN` / `CATEGORY_LAUNCHER`):**
    - Used solely on-device inside *Turn Off Debug & Launch* to let you choose installed launcher apps, match them against the built-in catalog, and inspect local APK package signatures/DEX anti-debug strings (when running auto-detection or Deep Scan) to suggest strict apps automatically.
    - Only boolean detection flags and SDK names keyed by `(packageName, lastUpdateTime)` are cached in local `SharedPreferences`; this list and scan data are never sent off-device.
@@ -42,7 +43,8 @@
    - Quyền `android.permission.WRITE_SECURE_SETTINGS` (tuỳ chọn, do chính người dùng chủ động cấp qua ADB hoặc Shizuku) chỉ dùng để bật/tắt các cờ gỡ lỗi này khi bạn trực tiếp bấm nút trong ứng dụng, ô Cài đặt nhanh, Widget, lối tắt *Tắt gỡ lỗi & Mở app*, khi bộ hẹn giờ tự tắt hết hạn, hoặc khi bạn bật chế độ tự tắt theo ứng dụng.
 3. **Chế độ tự tắt gỡ lỗi theo ứng dụng (`PACKAGE_USAGE_STATS` & `FOREGROUND_SERVICE_SPECIAL_USE`):**
    - Tắt mặc định. Chỉ khi bạn chủ động bật *"Tự động tắt khi mở app"* và cấp quyền Truy cập dữ liệu sử dụng, Vibe Debug mới kiểm tra cục bộ ứng dụng đang mở trên màn hình (tự nghỉ hoàn toàn khi tắt màn hình) để tắt gỡ lỗi khi vào app đã chọn và tự bật lại khi thoát.
-   - Không dùng `AccessibilityService`, không lưu lịch sử sử dụng và không truyền bất kỳ dữ liệu nào ra ngoài thiết bị.
+   - Không dùng `AccessibilityService`, không lưu lịch sử tên gói hoặc màn hình ứng dụng đã mở.
+   - Nhật ký App Guard mặc định bật và lưu tối đa 100 sự kiện gần nhất trong vùng lưu trữ riêng trên máy: thời điểm, trạng thái dịch vụ và quyền, thay đổi cài đặt gỡ lỗi và khôi phục. Nhật ký không ghi tên app, nội dung màn hình, thông tin đăng nhập hay nội dung ngoại lệ. Bạn có thể tạm dừng ghi, xoá hoặc sao chép vào bộ nhớ tạm tại *Lối tắt → Nhật ký App Guard*. Không có dữ liệu nào được tải lên mạng.
 4. **Danh sách ứng dụng & quét nhận diện cục bộ (`ACTION_MAIN` / `CATEGORY_LAUNCHER`):**
    - Chỉ được dùng cục bộ trong tính năng *Tắt gỡ lỗi & Mở app* để hiển thị các ứng dụng đã cài, đối chiếu với danh sách gợi ý và kiểm tra chữ ký RASP / chuỗi chống gỡ lỗi trong APK ngay trên máy (khi quét tự động hoặc Quét sâu).
    - Chỉ lưu cờ nhận diện dạng cục bộ theo `(tên gói, thời gian cập nhật)` trong `SharedPreferences`; dữ liệu tuyệt đối không bao giờ được gửi ra ngoài thiết bị.

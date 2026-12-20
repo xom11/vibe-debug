@@ -26,7 +26,9 @@ import io.github.xom11.vibedebug.R
 import io.github.xom11.vibedebug.data.AndroidSettingsGateway
 import io.github.xom11.vibedebug.data.AppPreferences
 import io.github.xom11.vibedebug.data.AutoOffManager
+import io.github.xom11.vibedebug.data.DebugFlags
 import io.github.xom11.vibedebug.data.DevSettingsController
+import io.github.xom11.vibedebug.data.GuardEvent
 import io.github.xom11.vibedebug.data.KeepAwakeMode
 import io.github.xom11.vibedebug.data.UsbConnectionInspector
 import io.github.xom11.vibedebug.shortcut.QuickSurfaceHelper
@@ -57,7 +59,9 @@ class AppWatcherService : Service() {
         override fun run() {
             if (destroyed) return
             val startUptime = SystemClock.uptimeMillis()
-            val keepRunning = runCatching { engine.poll() }.getOrDefault(false)
+            val keepRunning = runCatching { engine.poll() }
+                .onFailure { prefs.guardLog.record(GuardEvent.POLL_FAILED) }
+                .getOrDefault(false)
             updateNotificationIfNeeded()
             if (!keepRunning && !shouldRun(applicationContext)) {
                 stopSelf()
@@ -163,6 +167,7 @@ class AppWatcherService : Service() {
         ContextCompat.registerReceiver(this, usbReceiver, usbFilter, ContextCompat.RECEIVER_EXPORTED)
         usbStateReceiver = usbReceiver
 
+        prefs.guardLog.record(GuardEvent.START)
         activeInstance = this
         workerHandler?.post { syncKeepAwakeForUsb(null) }
     }
@@ -208,6 +213,7 @@ class AppWatcherService : Service() {
         destroyed = true
         if (activeInstance === this) {
             activeInstance = null
+            prefs.guardLog.record(GuardEvent.STOP)
         }
         settingsObserver?.let { observer ->
             gateway.unregisterObserver(observer)
@@ -276,7 +282,7 @@ class AppWatcherService : Service() {
         return runCatching {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
             lastNotificationSignature = currentNotificationSignature()
-        }.isSuccess
+        }.onFailure { prefs.guardLog.record(GuardEvent.START_FAILED) }.isSuccess
     }
 
     private fun ensureNotificationChannel() {
@@ -394,8 +400,15 @@ class AppWatcherService : Service() {
             val prefs = AppPreferences(appContext)
             if (!prefs.autoAppRulesEnabled || prefs.safeLaunchPackages.isEmpty()) return false
             val controller = DevSettingsController(AndroidSettingsGateway(appContext))
-            if (!controller.hasWritePermission() || controller.readState().blockedByPolicy) return false
-            return AndroidForegroundAppDetector(appContext).hasUsageAccess()
+            val state = controller.readState()
+            val blocked = when {
+                state.blockedByPolicy -> GuardEvent.POLICY
+                !controller.hasWritePermission() -> GuardEvent.NO_WRITE
+                !AndroidForegroundAppDetector(appContext).hasUsageAccess() -> GuardEvent.NO_USAGE
+                else -> return true
+            }
+            prefs.guardLog.record(blocked, DebugFlags(state))
+            return false
         }
 
         fun sync(context: Context) {
@@ -404,7 +417,7 @@ class AppWatcherService : Service() {
             if (shouldRun(appContext)) {
                 runCatching {
                     ContextCompat.startForegroundService(appContext, serviceIntent)
-                }
+                }.onFailure { AppPreferences(appContext).guardLog.record(GuardEvent.START_FAILED) }
             } else {
                 runCatching {
                     appContext.stopService(serviceIntent)

@@ -16,7 +16,9 @@ import androidx.core.content.ContextCompat
 import io.github.xom11.vibedebug.data.AppPreferences
 import io.github.xom11.vibedebug.data.AppRuleMode
 import io.github.xom11.vibedebug.data.AutoOffManager
+import io.github.xom11.vibedebug.data.DebugFlags
 import io.github.xom11.vibedebug.data.DevSettingsController
+import io.github.xom11.vibedebug.data.GuardEvent
 import io.github.xom11.vibedebug.model.DevState
 import kotlin.math.abs
 
@@ -315,6 +317,7 @@ class AppRuleEngine(
     private var cachedAnyDebugEnabled: Boolean = true
     private var cachedDefaultLauncherPackage: String? = null
     private var usageCheckedAtMs: Long? = null
+    private var lastAccess: GuardEvent? = null
     @Volatile
     private var isMutatingSettings: Boolean = false
 
@@ -365,6 +368,16 @@ class AppRuleEngine(
             }
             cachedDefaultLauncherPackage = detector.getDefaultLauncherPackage()
             usageCheckedAtMs = nowMs
+            val access = when {
+                cachedBlockedByPolicy -> GuardEvent.POLICY
+                !cachedHasWritePermission -> GuardEvent.NO_WRITE
+                !cachedUsageAccess -> GuardEvent.NO_USAGE
+                else -> GuardEvent.ACCESS_OK
+            }
+            if (access != lastAccess) {
+                prefs.guardLog.record(access, DebugFlags(state))
+                lastAccess = access
+            }
         }
         if (!cachedHasWritePermission || cachedBlockedByPolicy || !cachedUsageAccess) return false
 
@@ -502,6 +515,7 @@ class AppRuleEngine(
             }
         }
 
+        val wasPending = restoreDeadlineMs != 0L
         if (inListedApp && isNewResume) {
             restoreDeadlineMs = 0L
             applyRuleForPackage(
@@ -526,12 +540,17 @@ class AppRuleEngine(
             !prefs.autoRestoreOnExit -> restoreDeadlineMs = 0L // Keep hold saved for manual 1-tap Restore in notification
             keyguardLocked -> restoreDeadlineMs = 0L
             nowMs < suppressRestoreUntilMs -> Unit
-            restoreDeadlineMs == 0L -> restoreDeadlineMs = nowMs + RESTORE_DELAY_MS
+            restoreDeadlineMs == 0L -> {
+                restoreDeadlineMs = nowMs + RESTORE_DELAY_MS
+                prefs.guardLog.record(GuardEvent.RESTORE_PENDING)
+            }
             nowMs >= restoreDeadlineMs -> {
                 restoreDeadlineMs = 0L
                 restoreHeldState()
+                return true
             }
         }
+        if (wasPending && restoreDeadlineMs == 0L) prefs.guardLog.record(GuardEvent.RESTORE_CANCELLED)
         return true
     }
 
@@ -545,7 +564,10 @@ class AppRuleEngine(
         val turnOffDevOptions = mode == AppRuleMode.DEV_OFF
         isMutatingSettings = true
         return try {
-            val result = controller.disableDebuggingForRule(turnOffDevOptions) ?: return false
+            val result = controller.disableDebuggingForRule(turnOffDevOptions) ?: run {
+                prefs.guardLog.record(GuardEvent.DISABLE_FAILED)
+                return false
+            }
             val hadTargetOn = if (turnOffDevOptions) {
                 result.prevDev || result.prevUsb || result.prevWifi
             } else {
@@ -581,6 +603,12 @@ class AppRuleEngine(
             }
 
             cachedAnyDebugEnabled = result.anyDebugRemaining
+            val failed = result.remainingUsb || result.remainingWifi || (turnOffDevOptions && result.remainingDev)
+            prefs.guardLog.record(
+                if (failed) GuardEvent.DISABLE_FAILED else GuardEvent.DISABLED,
+                DebugFlags(result.prevDev, result.prevUsb, result.prevWifi),
+                DebugFlags(result.remainingDev, result.remainingUsb, result.remainingWifi),
+            )
             if (result.changed) {
                 syncKeepAwakeWithMode()
                 if (!result.remainingUsb) {
@@ -605,7 +633,11 @@ class AppRuleEngine(
         if (heldPkg.isEmpty() || (!dev && !usb && !wifi)) return false
 
         val state = controller.readState()
-        if (state.blockedByPolicy || !controller.hasWritePermission()) return false
+        if (state.blockedByPolicy || !controller.hasWritePermission()) {
+            prefs.guardLog.record(if (state.blockedByPolicy) GuardEvent.POLICY else GuardEvent.NO_WRITE)
+            prefs.guardLog.record(GuardEvent.RESTORE_FAILED, DebugFlags(state))
+            return false
+        }
 
         var changed = false
         isMutatingSettings = true
@@ -622,6 +654,13 @@ class AppRuleEngine(
 
             val updated = controller.readState()
             cachedAnyDebugEnabled = isAnyDebugEnabled(updated)
+            val restored = (!dev || updated.devOptionsEnabled) && (!usb || updated.adbEnabled) &&
+                (!wifi || updated.wirelessAdbEnabled)
+            prefs.guardLog.record(
+                if (restored) GuardEvent.RESTORED else GuardEvent.RESTORE_FAILED,
+                DebugFlags(state),
+                DebugFlags(updated),
+            )
             if (changed) {
                 syncKeepAwakeWithMode()
                 autoOffManager?.scheduleIfEnabled(updated.adbEnabled)
@@ -641,6 +680,7 @@ class AppRuleEngine(
     fun markLaunchedFromUi(packageName: String, nowMs: Long = System.currentTimeMillis()) {
         currentForeground = packageName
         currentForegroundClass = null
+        if (restoreDeadlineMs != 0L) prefs.guardLog.record(GuardEvent.RESTORE_CANCELLED)
         restoreDeadlineMs = 0L
         suppressRestoreUntilMs = nowMs + SAFE_LAUNCH_GRACE_MS
     }
@@ -665,6 +705,7 @@ class AppRuleEngine(
         if (debugOn && prefs.heldRulePackage.isNotEmpty()) {
             prefs.clearRuleHold()
             restoreDeadlineMs = 0L
+            prefs.guardLog.record(GuardEvent.HOLD_CLEARED, DebugFlags(state))
         }
         return debugOn
     }
