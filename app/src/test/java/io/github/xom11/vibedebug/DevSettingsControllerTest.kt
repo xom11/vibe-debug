@@ -401,6 +401,42 @@ class DevSettingsControllerTest {
     }
 
     @Test
+    fun `disableDebuggingForRule skips redundant writes for flags that are already off`() {
+        val devAndUsbOnlyGateway = FakeSettingsGateway(
+            supportsWirelessAdb = true,
+            hasPermission = true,
+            devOptions = true,
+            adb = true,
+            wirelessAdb = false,
+        )
+        val devAndUsbResult = DevSettingsController(devAndUsbOnlyGateway).disableDebuggingForRule(turnOffDevOptions = true)
+        assertTrue(devAndUsbResult != null && devAndUsbResult.changed)
+        assertEquals(
+            listOf(
+                "adb_enabled" to false,
+                "development_settings_enabled" to false,
+            ),
+            devAndUsbOnlyGateway.writeLog,
+        )
+
+        val devOnlyGateway = FakeSettingsGateway(
+            supportsWirelessAdb = true,
+            hasPermission = true,
+            devOptions = true,
+            adb = false,
+            wirelessAdb = false,
+        )
+        val devOnlyResult = DevSettingsController(devOnlyGateway).disableDebuggingForRule(turnOffDevOptions = true)
+        assertTrue(devOnlyResult != null && devOnlyResult.changed)
+        assertEquals(
+            listOf(
+                "development_settings_enabled" to false,
+            ),
+            devOnlyGateway.writeLog,
+        )
+    }
+
+    @Test
     fun `disableDebuggingForRule preserves dev options when turnOffDevOptions is false and returns null if blocked or unprivileged`() {
         val gateway = FakeSettingsGateway(
             supportsWirelessAdb = true,

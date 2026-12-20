@@ -2,10 +2,12 @@ package io.github.xom11.vibedebug.rules
 
 import android.Manifest
 import android.app.AppOpsManager
+import android.app.KeyguardManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageEventsQuery
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
@@ -26,6 +28,12 @@ data class ForegroundEventsSnapshot(
     val latestStoppedPackage: String? = null,
     val latestStoppedClassName: String? = null,
     val latestStoppedAtMs: Long = 0L,
+    val latestPausedPackage: String? = null,
+    val latestPausedAtMs: Long = 0L,
+    val latestEarlyTriggerPackage: String? = null,
+    val latestEarlyTriggerAtMs: Long = 0L,
+    val latestBucketActivePackage: String? = null,
+    val latestBucketActiveAtMs: Long = 0L,
     val transientResumedAtMs: Long = 0L,
     val maxEventTs: Long = 0L,
 )
@@ -34,6 +42,8 @@ data class ForegroundEventsSnapshot(
 interface ForegroundAppDetector {
     fun hasUsageAccess(): Boolean
     fun isScreenInteractive(): Boolean
+    fun isKeyguardLocked(): Boolean = false
+    fun getDefaultLauncherPackage(): String? = null
     fun queryForegroundEvents(
         fromMs: Long,
         toMs: Long,
@@ -86,6 +96,26 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
     override fun isScreenInteractive(): Boolean =
         appContext.getSystemService(PowerManager::class.java)?.isInteractive != false
 
+    override fun isKeyguardLocked(): Boolean =
+        appContext.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    override fun getDefaultLauncherPackage(): String? {
+        val pm = appContext.packageManager ?: return null
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val resolveInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.resolveActivity(
+                    homeIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+        }.getOrNull()
+        return resolveInfo?.activityInfo?.packageName?.takeIf { it.isNotBlank() && it != "android" }
+    }
+
     override fun queryForegroundEvents(
         fromMs: Long,
         toMs: Long,
@@ -117,16 +147,25 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
         var latestStoppedPackage: String? = null
         var latestStoppedClassName: String? = null
         var latestStoppedAtMs = 0L
+        var latestPausedPackage: String? = null
+        var latestPausedAtMs = 0L
+        var latestEarlyTriggerPackage: String? = null
+        var latestEarlyTriggerAtMs = 0L
+        var latestBucketActivePackage: String? = null
+        var latestBucketActiveAtMs = 0L
         var transientResumedAtMs = 0L
         var maxEventTs = 0L
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
             val eventType = event.eventType
-            val isLifecycleEvent = eventType == resumedEventType ||
+            val isTrackedEvent = eventType == resumedEventType ||
                 eventType == pausedEventType ||
-                (hasStoppedType && eventType == UsageEvents.Event.ACTIVITY_STOPPED)
-            if (!isLifecycleEvent) continue
+                (hasStoppedType && eventType == UsageEvents.Event.ACTIVITY_STOPPED) ||
+                eventType == UsageEvents.Event.SHORTCUT_INVOCATION ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                    eventType == UsageEvents.Event.STANDBY_BUCKET_CHANGED)
+            if (!isTrackedEvent) continue
 
             val ts = event.timeStamp
             if (ts > maxEventTs) {
@@ -136,21 +175,47 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
             val pkg = event.packageName
             if (pkg.isNullOrBlank()) continue
 
-            if (eventType == resumedEventType) {
-                if (pkg in transientPackages) {
-                    if (ts > transientResumedAtMs) {
-                        transientResumedAtMs = ts
+            when {
+                eventType == resumedEventType -> {
+                    if (pkg in transientPackages) {
+                        if (ts > transientResumedAtMs) {
+                            transientResumedAtMs = ts
+                        }
+                    } else if (ts >= latestResumedAtMs) {
+                        latestResumedPackage = pkg
+                        latestResumedClassName = event.className?.takeIf { it.isNotBlank() }
+                        latestResumedAtMs = ts
                     }
-                } else if (ts >= latestResumedAtMs) {
-                    latestResumedPackage = pkg
-                    latestResumedClassName = event.className?.takeIf { it.isNotBlank() }
-                    latestResumedAtMs = ts
                 }
-            } else if (hasStoppedType && eventType == UsageEvents.Event.ACTIVITY_STOPPED) {
-                if (pkg !in transientPackages && ts >= latestStoppedAtMs) {
-                    latestStoppedPackage = pkg
-                    latestStoppedClassName = event.className?.takeIf { it.isNotBlank() }
-                    latestStoppedAtMs = ts
+                eventType == pausedEventType -> {
+                    if (pkg !in transientPackages && ts >= latestPausedAtMs) {
+                        latestPausedPackage = pkg
+                        latestPausedAtMs = ts
+                    }
+                }
+                hasStoppedType && eventType == UsageEvents.Event.ACTIVITY_STOPPED -> {
+                    if (pkg !in transientPackages && ts >= latestStoppedAtMs) {
+                        latestStoppedPackage = pkg
+                        latestStoppedClassName = event.className?.takeIf { it.isNotBlank() }
+                        latestStoppedAtMs = ts
+                    }
+                }
+                eventType == UsageEvents.Event.SHORTCUT_INVOCATION -> {
+                    if (pkg !in transientPackages && ts >= latestEarlyTriggerAtMs) {
+                        latestEarlyTriggerPackage = pkg
+                        latestEarlyTriggerAtMs = ts
+                    }
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                    eventType == UsageEvents.Event.STANDBY_BUCKET_CHANGED -> {
+                    if (
+                        pkg !in transientPackages &&
+                        event.appStandbyBucket == UsageStatsManager.STANDBY_BUCKET_ACTIVE &&
+                        ts >= latestBucketActiveAtMs
+                    ) {
+                        latestBucketActivePackage = pkg
+                        latestBucketActiveAtMs = ts
+                    }
                 }
             }
         }
@@ -162,6 +227,12 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
             latestStoppedPackage = latestStoppedPackage,
             latestStoppedClassName = latestStoppedClassName,
             latestStoppedAtMs = latestStoppedAtMs,
+            latestPausedPackage = latestPausedPackage,
+            latestPausedAtMs = latestPausedAtMs,
+            latestEarlyTriggerPackage = latestEarlyTriggerPackage,
+            latestEarlyTriggerAtMs = latestEarlyTriggerAtMs,
+            latestBucketActivePackage = latestBucketActivePackage,
+            latestBucketActiveAtMs = latestBucketActiveAtMs,
             transientResumedAtMs = transientResumedAtMs,
             maxEventTs = maxEventTs,
         )
@@ -191,6 +262,8 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
                         resumedEventType,
                         pausedEventType,
                         UsageEvents.Event.ACTIVITY_STOPPED,
+                        UsageEvents.Event.SHORTCUT_INVOCATION,
+                        UsageEvents.Event.STANDBY_BUCKET_CHANGED,
                     )
                     .build()
                 usm.queryEvents(query)
@@ -225,12 +298,22 @@ class AppRuleEngine(
     private var lastEventTs: Long = 0L
     private var lastHandledResumedTs: Long = 0L
     private var lastTransientResumedTs: Long = 0L
+    private var lastPollNowMs: Long = 0L
+    private var lastClearedStopTs: Long = 0L
+    private var lastHandledEarlyTriggerTs: Long = 0L
+    private var lastSeenBucketActiveTs: Long = 0L
+    private var lastPausedPackage: String? = null
+    private var lastPausedAtMs: Long = 0L
+    private var pendingBucketTriggerPackage: String? = null
+    private var pendingBucketTriggerTs: Long = 0L
+    private var transitionBurstUntilMs: Long = 0L
     private var restoreDeadlineMs: Long = 0L
     private var suppressRestoreUntilMs: Long = 0L
     private var cachedUsageAccess: Boolean = false
     private var cachedHasWritePermission: Boolean = false
     private var cachedBlockedByPolicy: Boolean = false
     private var cachedAnyDebugEnabled: Boolean = true
+    private var cachedDefaultLauncherPackage: String? = null
     private var usageCheckedAtMs: Long? = null
     @Volatile
     private var isMutatingSettings: Boolean = false
@@ -246,10 +329,28 @@ class AppRuleEngine(
         if (!prefs.autoAppRulesEnabled || prefs.safeLaunchPackages.isEmpty()) return false
         if (!detector.isScreenInteractive()) return true
 
-        if (lastEventTs > nowMs || lastHandledResumedTs > nowMs || lastTransientResumedTs > nowMs) {
+        if (
+            lastEventTs > nowMs ||
+            lastHandledResumedTs > nowMs ||
+            lastTransientResumedTs > nowMs ||
+            lastPollNowMs > nowMs ||
+            lastClearedStopTs > nowMs ||
+            lastHandledEarlyTriggerTs > nowMs ||
+            lastSeenBucketActiveTs > nowMs ||
+            lastPausedAtMs > nowMs
+        ) {
             lastEventTs = 0L
             lastHandledResumedTs = 0L
             lastTransientResumedTs = 0L
+            lastPollNowMs = 0L
+            lastClearedStopTs = 0L
+            lastHandledEarlyTriggerTs = 0L
+            lastSeenBucketActiveTs = 0L
+            lastPausedPackage = null
+            lastPausedAtMs = 0L
+            pendingBucketTriggerPackage = null
+            pendingBucketTriggerTs = 0L
+            transitionBurstUntilMs = 0L
         }
         val lastCheck = usageCheckedAtMs
         if (lastCheck == null || nowMs < lastCheck || nowMs - lastCheck >= USAGE_RECHECK_MS) {
@@ -262,31 +363,66 @@ class AppRuleEngine(
             } else {
                 false
             }
+            cachedDefaultLauncherPackage = detector.getDefaultLauncherPackage()
             usageCheckedAtMs = nowMs
         }
         if (!cachedHasWritePermission || cachedBlockedByPolicy || !cachedUsageAccess) return false
 
         val minLookback = (nowMs - INITIAL_LOOKBACK_MS).coerceAtLeast(0L)
-        val fromMs = if (lastEventTs == 0L) {
+        val fromMs = if (lastPollNowMs == 0L) {
             minLookback
         } else {
-            (lastEventTs - QUERY_OVERLAP_MS).coerceAtLeast(minLookback)
+            val anchorMs = maxOf(lastEventTs, lastPollNowMs)
+            (anchorMs - QUERY_OVERLAP_MS).coerceAtLeast(minLookback)
         }
         val snapshot = detector.queryForegroundEvents(
             fromMs = fromMs,
             toMs = nowMs,
             transientPackages = TRANSIENT_PACKAGES
         )
+        lastPollNowMs = nowMs
         if (snapshot.maxEventTs > lastEventTs) {
             lastEventTs = snapshot.maxEventTs
         }
         if (snapshot.transientResumedAtMs > lastTransientResumedTs) {
             lastTransientResumedTs = snapshot.transientResumedAtMs
         }
+        if (snapshot.latestPausedPackage != null && snapshot.latestPausedAtMs > lastPausedAtMs) {
+            lastPausedPackage = snapshot.latestPausedPackage
+            lastPausedAtMs = snapshot.latestPausedAtMs
+            if (cachedAnyDebugEnabled) {
+                transitionBurstUntilMs = maxOf(transitionBurstUntilMs, nowMs + TRANSITION_BURST_MS)
+            }
+        }
+
+        val keyguardLocked = detector.isKeyguardLocked()
+        val isStopCoveredByTransient: (Long) -> Boolean = { stopTs ->
+            val recentMem = lastTransientResumedTs >= lastHandledResumedTs &&
+                abs(lastTransientResumedTs - stopTs) <= TRANSIENT_STOP_GRACE_MS
+            val recentSnap = snapshot.transientResumedAtMs > 0L &&
+                abs(snapshot.transientResumedAtMs - stopTs) <= TRANSIENT_STOP_GRACE_MS
+            recentMem || recentSnap
+        }
 
         val previousFg = currentForeground
+        val resumedStoppedInSnapshot = !keyguardLocked &&
+            snapshot.latestResumedPackage != null &&
+            snapshot.latestStoppedPackage == snapshot.latestResumedPackage &&
+            snapshot.latestStoppedAtMs > snapshot.latestResumedAtMs &&
+            (snapshot.latestResumedClassName == null ||
+                snapshot.latestStoppedClassName == null ||
+                snapshot.latestStoppedClassName == snapshot.latestResumedClassName) &&
+            !isStopCoveredByTransient(snapshot.latestStoppedAtMs)
+
+        val resumeNotSupersededByStop = snapshot.latestResumedAtMs > lastClearedStopTs ||
+            (snapshot.latestResumedAtMs == lastClearedStopTs &&
+                snapshot.latestResumedPackage != snapshot.latestStoppedPackage)
+
         val isNewResume = snapshot.latestResumedPackage != null &&
+            !resumedStoppedInSnapshot &&
+            resumeNotSupersededByStop &&
             (snapshot.latestResumedAtMs > lastHandledResumedTs || snapshot.latestResumedPackage != previousFg)
+
         if (isNewResume) {
             currentForeground = snapshot.latestResumedPackage
             currentForegroundClass = snapshot.latestResumedClassName
@@ -294,18 +430,19 @@ class AppRuleEngine(
                 lastHandledResumedTs = snapshot.latestResumedAtMs
             }
         } else if (
+            !keyguardLocked &&
             currentForeground != null &&
             snapshot.latestStoppedPackage == currentForeground &&
             snapshot.latestStoppedAtMs > lastHandledResumedTs
         ) {
             val matchesCurrentActivity = currentForegroundClass == null ||
                 snapshot.latestStoppedClassName == currentForegroundClass
-            val coveredByTransient = lastTransientResumedTs >= lastHandledResumedTs ||
-                (snapshot.transientResumedAtMs > 0L &&
-                    abs(snapshot.transientResumedAtMs - snapshot.latestStoppedAtMs) <= TRANSIENT_STOP_GRACE_MS)
-            if (matchesCurrentActivity && !coveredByTransient) {
+            if (matchesCurrentActivity && !isStopCoveredByTransient(snapshot.latestStoppedAtMs)) {
                 currentForeground = null
                 currentForegroundClass = null
+                if (snapshot.latestStoppedAtMs > lastClearedStopTs) {
+                    lastClearedStopTs = snapshot.latestStoppedAtMs
+                }
             }
         }
 
@@ -313,10 +450,70 @@ class AppRuleEngine(
         val listedPackages = prefs.safeLaunchPackages.toSet()
         val inListedApp = fg != null && fg in listedPackages
 
+        var earlyTriggeredPkg: String? = null
+        val shortcutPkg = snapshot.latestEarlyTriggerPackage
+        if (
+            shortcutPkg != null &&
+            shortcutPkg in listedPackages &&
+            snapshot.latestEarlyTriggerAtMs > lastHandledEarlyTriggerTs &&
+            nowMs - snapshot.latestEarlyTriggerAtMs <= EARLY_TRIGGER_MAX_AGE_MS
+        ) {
+            earlyTriggeredPkg = shortcutPkg
+            lastHandledEarlyTriggerTs = snapshot.latestEarlyTriggerAtMs
+        }
+
+        val bucketPkg = snapshot.latestBucketActivePackage
+        if (
+            bucketPkg != null &&
+            bucketPkg in listedPackages &&
+            snapshot.latestBucketActiveAtMs > lastHandledEarlyTriggerTs &&
+            snapshot.latestBucketActiveAtMs > lastSeenBucketActiveTs &&
+            nowMs - snapshot.latestBucketActiveAtMs <= EARLY_TRIGGER_MAX_AGE_MS
+        ) {
+            lastSeenBucketActiveTs = snapshot.latestBucketActiveAtMs
+            pendingBucketTriggerPackage = bucketPkg
+            pendingBucketTriggerTs = snapshot.latestBucketActiveAtMs
+            if (cachedAnyDebugEnabled) {
+                transitionBurstUntilMs = maxOf(transitionBurstUntilMs, nowMs + TRANSITION_BURST_MS)
+            }
+        }
+
+        val pendingBucketPkg = pendingBucketTriggerPackage
+        if (pendingBucketPkg != null) {
+            if (
+                pendingBucketPkg !in listedPackages ||
+                abs(nowMs - pendingBucketTriggerTs) > EARLY_TRIGGER_PAUSE_CORRELATION_MS * 2
+            ) {
+                pendingBucketTriggerPackage = null
+                pendingBucketTriggerTs = 0L
+            } else if (
+                lastPausedAtMs > 0L &&
+                lastPausedPackage != pendingBucketPkg &&
+                abs(pendingBucketTriggerTs - lastPausedAtMs) <= EARLY_TRIGGER_PAUSE_CORRELATION_MS
+            ) {
+                if (earlyTriggeredPkg == null) {
+                    earlyTriggeredPkg = pendingBucketPkg
+                }
+                if (pendingBucketTriggerTs > lastHandledEarlyTriggerTs) {
+                    lastHandledEarlyTriggerTs = pendingBucketTriggerTs
+                }
+                pendingBucketTriggerPackage = null
+                pendingBucketTriggerTs = 0L
+            }
+        }
+
         if (inListedApp && isNewResume) {
             restoreDeadlineMs = 0L
             applyRuleForPackage(
                 pkg = fg,
+                mode = AppRuleMode.DEV_OFF,
+                recordHold = true,
+            )
+        } else if (earlyTriggeredPkg != null) {
+            restoreDeadlineMs = 0L
+            suppressRestoreUntilMs = maxOf(suppressRestoreUntilMs, nowMs + EARLY_TRIGGER_GRACE_MS)
+            applyRuleForPackage(
+                pkg = earlyTriggeredPkg,
                 mode = AppRuleMode.DEV_OFF,
                 recordHold = true,
             )
@@ -327,6 +524,7 @@ class AppRuleEngine(
             inListedApp -> restoreDeadlineMs = 0L
             !hasHold -> restoreDeadlineMs = 0L
             !prefs.autoRestoreOnExit -> restoreDeadlineMs = 0L // Keep hold saved for manual 1-tap Restore in notification
+            keyguardLocked -> restoreDeadlineMs = 0L
             nowMs < suppressRestoreUntilMs -> Unit
             restoreDeadlineMs == 0L -> restoreDeadlineMs = nowMs + RESTORE_DELAY_MS
             nowMs >= restoreDeadlineMs -> {
@@ -473,7 +671,10 @@ class AppRuleEngine(
 
     /** Returns an adaptive poll delay balancing fast entry interception and low idle overhead. */
     @Synchronized
-    fun nextPollDelayMs(): Long = when {
+    fun nextPollDelayMs(nowMs: Long = System.currentTimeMillis()): Long = when {
+        cachedAnyDebugEnabled && nowMs < transitionBurstUntilMs -> BURST_POLL_INTERVAL_MS
+        cachedAnyDebugEnabled && cachedDefaultLauncherPackage != null &&
+            currentForeground == cachedDefaultLauncherPackage -> LAUNCHER_POLL_INTERVAL_MS
         cachedAnyDebugEnabled -> FAST_POLL_INTERVAL_MS
         prefs.heldRulePackage.isNotEmpty() -> HOLDING_POLL_INTERVAL_MS
         else -> IDLE_POLL_INTERVAL_MS
@@ -503,12 +704,18 @@ class AppRuleEngine(
         state.devOptionsEnabled || state.adbEnabled || (state.supportsWirelessAdb && state.wirelessAdbEnabled)
 
     companion object {
+        const val BURST_POLL_INTERVAL_MS = 10L
+        const val LAUNCHER_POLL_INTERVAL_MS = 20L
         const val FAST_POLL_INTERVAL_MS = 50L
         const val HOLDING_POLL_INTERVAL_MS = 250L
         const val IDLE_POLL_INTERVAL_MS = 500L
         const val POLL_INTERVAL_MS = FAST_POLL_INTERVAL_MS
         const val RESTORE_DELAY_MS = 8_000L
         const val SAFE_LAUNCH_GRACE_MS = 5_000L
+        const val TRANSITION_BURST_MS = 500L
+        const val EARLY_TRIGGER_PAUSE_CORRELATION_MS = 300L
+        const val EARLY_TRIGGER_GRACE_MS = 3_000L
+        const val EARLY_TRIGGER_MAX_AGE_MS = 2_000L
         private const val INITIAL_LOOKBACK_MS = 10 * 60_000L
         private const val QUERY_OVERLAP_MS = 2_000L
         private const val USAGE_RECHECK_MS = 10_000L
@@ -520,12 +727,21 @@ class AppRuleEngine(
             "com.android.systemui",
             "com.android.permissioncontroller",
             "com.google.android.permissioncontroller",
+            "com.android.nfc",
+            "com.android.credentialmanager",
             "com.oplus.securitypermission",
             "com.coloros.securitypermission",
             "com.oplus.securepay",
             "com.coloros.securepay",
             "com.oplus.biometrics",
             "com.coloros.biometrics",
+            "com.oplus.safecenter",
+            "com.oplus.securitykeyboard",
+            "com.oplus.pay",
+            "com.oneplus.faceunlock",
+            "com.oplus.exserviceui",
+            "com.coloros.smartsidebar",
+            "com.coloros.floatassistant",
             "com.samsung.android.biometrics.app.setting",
             "com.samsung.android.samsungpass",
             "com.samsung.android.authfw",

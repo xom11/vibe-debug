@@ -27,6 +27,7 @@ data class DiagnosticsSnapshot(
     val localeTag: String,
     val writeSecureSettings: Boolean,
     val usageAccess: Boolean,
+    val batteryUnrestricted: Boolean,
     val blockedByPolicy: Boolean,
     val devOptionsEnabled: Boolean,
     val adbEnabled: Boolean,
@@ -88,6 +89,7 @@ object DeviceDiagnostics {
             localeTag = Locale.getDefault().toLanguageTag(),
             writeSecureSettings = controller.hasWritePermission(),
             usageAccess = usageAccess,
+            batteryUnrestricted = SettingsIntents.isIgnoringBatteryOptimizations(appContext),
             blockedByPolicy = state.blockedByPolicy,
             devOptionsEnabled = state.devOptionsEnabled,
             adbEnabled = state.adbEnabled,
@@ -125,7 +127,8 @@ object DeviceDiagnostics {
         appendLine("android=${snapshot.androidRelease} (API ${snapshot.sdkInt}) locale=${snapshot.localeTag}")
         appendLine(
             "permissions: WRITE_SECURE_SETTINGS=${snapshot.writeSecureSettings}, " +
-                "usageAccess=${snapshot.usageAccess}, policyBlocked=${snapshot.blockedByPolicy}"
+                "usageAccess=${snapshot.usageAccess}, batteryUnrestricted=${snapshot.batteryUnrestricted}, " +
+                "policyBlocked=${snapshot.blockedByPolicy}"
         )
         appendLine(
             "flags: dev=${snapshot.devOptionsEnabled}, adb=${snapshot.adbEnabled}, " +

@@ -91,27 +91,53 @@ class AppRuleEngineTest {
     private class FakeForegroundDetector(
         var usageAccess: Boolean = true,
         var screenInteractive: Boolean = true,
+        var keyguardLocked: Boolean = false,
+        var launcherPkg: String? = null,
     ) : ForegroundAppDetector {
+        private enum class FakeEventKind {
+            RESUMED,
+            STOPPED,
+            PAUSED,
+            SHORTCUT_INVOCATION,
+            BUCKET_ACTIVE,
+        }
+
         private data class FakeEvent(
             val ts: Long,
             val packageName: String,
             val className: String?,
-            val isStopped: Boolean,
+            val kind: FakeEventKind,
         )
 
         private val eventTimeline = mutableListOf<FakeEvent>()
 
         fun emit(timestampMs: Long, packageName: String, className: String? = null) {
-            eventTimeline += FakeEvent(timestampMs, packageName, className, isStopped = false)
+            eventTimeline += FakeEvent(timestampMs, packageName, className, FakeEventKind.RESUMED)
         }
 
         fun emitStopped(timestampMs: Long, packageName: String, className: String? = null) {
-            eventTimeline += FakeEvent(timestampMs, packageName, className, isStopped = true)
+            eventTimeline += FakeEvent(timestampMs, packageName, className, FakeEventKind.STOPPED)
+        }
+
+        fun emitPaused(timestampMs: Long, packageName: String, className: String? = null) {
+            eventTimeline += FakeEvent(timestampMs, packageName, className, FakeEventKind.PAUSED)
+        }
+
+        fun emitShortcutInvocation(timestampMs: Long, packageName: String) {
+            eventTimeline += FakeEvent(timestampMs, packageName, null, FakeEventKind.SHORTCUT_INVOCATION)
+        }
+
+        fun emitBucketActive(timestampMs: Long, packageName: String) {
+            eventTimeline += FakeEvent(timestampMs, packageName, null, FakeEventKind.BUCKET_ACTIVE)
         }
 
         override fun hasUsageAccess(): Boolean = usageAccess
 
         override fun isScreenInteractive(): Boolean = screenInteractive
+
+        override fun isKeyguardLocked(): Boolean = keyguardLocked
+
+        override fun getDefaultLauncherPackage(): String? = launcherPkg
 
         override fun queryForegroundEvents(
             fromMs: Long,
@@ -126,23 +152,52 @@ class AppRuleEngineTest {
             var latestStoppedPackage: String? = null
             var latestStoppedClassName: String? = null
             var latestStoppedAtMs = 0L
+            var latestPausedPackage: String? = null
+            var latestPausedAtMs = 0L
+            var latestEarlyTriggerPackage: String? = null
+            var latestEarlyTriggerAtMs = 0L
+            var latestBucketActivePackage: String? = null
+            var latestBucketActiveAtMs = 0L
             var transientResumedAtMs = 0L
 
             for (ev in windowEvents) {
-                if (!ev.isStopped) {
-                    if (ev.packageName in transientPackages) {
-                        if (ev.ts > transientResumedAtMs) {
-                            transientResumedAtMs = ev.ts
+                when (ev.kind) {
+                    FakeEventKind.RESUMED -> {
+                        if (ev.packageName in transientPackages) {
+                            if (ev.ts > transientResumedAtMs) {
+                                transientResumedAtMs = ev.ts
+                            }
+                        } else if (ev.ts >= latestResumedAtMs) {
+                            latestResumedPackage = ev.packageName
+                            latestResumedClassName = ev.className
+                            latestResumedAtMs = ev.ts
                         }
-                    } else if (ev.ts >= latestResumedAtMs) {
-                        latestResumedPackage = ev.packageName
-                        latestResumedClassName = ev.className
-                        latestResumedAtMs = ev.ts
                     }
-                } else if (ev.packageName !in transientPackages && ev.ts >= latestStoppedAtMs) {
-                    latestStoppedPackage = ev.packageName
-                    latestStoppedClassName = ev.className
-                    latestStoppedAtMs = ev.ts
+                    FakeEventKind.STOPPED -> {
+                        if (ev.packageName !in transientPackages && ev.ts >= latestStoppedAtMs) {
+                            latestStoppedPackage = ev.packageName
+                            latestStoppedClassName = ev.className
+                            latestStoppedAtMs = ev.ts
+                        }
+                    }
+                    FakeEventKind.PAUSED -> {
+                        if (ev.packageName !in transientPackages && ev.ts >= latestPausedAtMs) {
+                            latestPausedPackage = ev.packageName
+                            latestPausedAtMs = ev.ts
+                        }
+                    }
+                    FakeEventKind.SHORTCUT_INVOCATION -> {
+                        if (ev.packageName !in transientPackages && ev.ts >= latestEarlyTriggerAtMs) {
+                            latestEarlyTriggerPackage = ev.packageName
+                            latestEarlyTriggerAtMs = ev.ts
+                        }
+                    }
+                    FakeEventKind.BUCKET_ACTIVE -> {
+                        if (ev.packageName !in transientPackages && ev.ts >= latestBucketActiveAtMs) {
+                            latestBucketActivePackage = ev.packageName
+                            latestBucketActiveAtMs = ev.ts
+                        }
+                    }
                 }
             }
             return ForegroundEventsSnapshot(
@@ -152,6 +207,12 @@ class AppRuleEngineTest {
                 latestStoppedPackage = latestStoppedPackage,
                 latestStoppedClassName = latestStoppedClassName,
                 latestStoppedAtMs = latestStoppedAtMs,
+                latestPausedPackage = latestPausedPackage,
+                latestPausedAtMs = latestPausedAtMs,
+                latestEarlyTriggerPackage = latestEarlyTriggerPackage,
+                latestEarlyTriggerAtMs = latestEarlyTriggerAtMs,
+                latestBucketActivePackage = latestBucketActivePackage,
+                latestBucketActiveAtMs = latestBucketActiveAtMs,
                 transientResumedAtMs = transientResumedAtMs,
                 maxEventTs = maxEventTs,
             )
@@ -986,5 +1047,245 @@ class AppRuleEngineTest {
             SettingsKeys.STAY_ON_MASK_USB_ONLY,
             Settings.Global.getInt(context.contentResolver, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0),
         )
+    }
+
+    @Test
+    fun `lock screen wake with ACTIVITY_STOPPED does not clear foreground or restore while keyguard is locked`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = true
+
+        detector.emit(100_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 100_100L)
+        assertFalse(gateway.devOptions)
+
+        // Screen locks -> system emits ACTIVITY_STOPPED while keyguard is locked.
+        detector.keyguardLocked = true
+        detector.emitStopped(101_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 101_100L)
+        // Sitting on lock screen past 8s must NOT restore debugging.
+        engine.poll(nowMs = 115_000L)
+        assertEquals("com.vietinbank.ipay", engine.currentForegroundPackage())
+        assertFalse(gateway.devOptions)
+        assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+
+        // User unlocks straight back into the banking app -> stays off continuously.
+        detector.keyguardLocked = false
+        detector.emit(116_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 116_050L)
+        assertFalse(gateway.devOptions)
+        assertFalse(gateway.adb)
+        assertEquals("com.vietinbank.ipay", engine.currentForegroundPackage())
+    }
+
+    @Test
+    fun `ACTIVITY_STOPPED within overlap window does not ping-pong resurrect stopped foreground`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = true
+
+        detector.emit(100_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 100_100L)
+        assertEquals("com.vietinbank.ipay", engine.currentForegroundPackage())
+
+        detector.emitStopped(100_500L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 100_600L)
+        assertNull(engine.currentForegroundPackage())
+
+        // Subsequent polls inside the 2s overlap window still see the older ACTIVITY_RESUMED (100_000L).
+        engine.poll(nowMs = 100_800L)
+        engine.poll(nowMs = 101_200L)
+        assertNull(engine.currentForegroundPackage())
+        assertFalse(gateway.devOptions)
+
+        // After 8s exit countdown finishes, debugging restores cleanly.
+        engine.poll(nowMs = 108_700L)
+        assertTrue(gateway.devOptions)
+        assertTrue(gateway.adb)
+    }
+
+    @Test
+    fun `stale transient overlay beyond grace window does not block later ACTIVITY_STOPPED exit detection`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = true
+
+        detector.emit(100_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 100_100L)
+        assertFalse(gateway.devOptions)
+
+        // Earlier permission dialog overlay occurred at 101_000L.
+        detector.emit(101_000L, "com.android.permissioncontroller")
+        engine.poll(nowMs = 101_100L)
+        assertEquals("com.vietinbank.ipay", engine.currentForegroundPackage())
+
+        // 5 seconds later (> 1.5s grace), user genuinely leaves the banking app.
+        detector.emitStopped(106_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 106_100L)
+        assertNull(engine.currentForegroundPackage())
+
+        engine.poll(nowMs = 114_200L)
+        assertTrue(gateway.devOptions)
+        assertTrue(gateway.adb)
+    }
+
+    @Test
+    fun `OxygenOS and Android 15-16 transient packages stay ignored without triggering restore`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = true
+
+        detector.emit(200_000L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 200_100L)
+        assertFalse(gateway.devOptions)
+
+        listOf(
+            "com.oplus.safecenter",
+            "com.oplus.securitykeyboard",
+            "com.oplus.pay",
+            "com.oneplus.faceunlock",
+            "com.oplus.exserviceui",
+            "com.coloros.smartsidebar",
+            "com.coloros.floatassistant",
+            "com.android.nfc",
+            "com.android.credentialmanager",
+        ).forEachIndexed { idx, pkg ->
+            val ts = 201_000L + idx * 2_500L
+            detector.emit(ts, pkg)
+            engine.poll(nowMs = ts + 100L)
+        }
+
+        engine.poll(nowMs = 230_000L)
+        assertFalse(gateway.devOptions)
+        assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+    }
+
+    @Test
+    fun `ACTIVITY_PAUSED triggers 10ms transition burst and launcher foreground uses 20ms tier`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector(launcherPkg = "com.android.launcher")
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+
+        // Launcher foreground -> 20ms tier.
+        detector.emit(100_000L, "com.android.launcher")
+        engine.poll(nowMs = 100_100L)
+        assertEquals(AppRuleEngine.LAUNCHER_POLL_INTERVAL_MS, engine.nextPollDelayMs(nowMs = 100_100L))
+
+        // Transition burst on ACTIVITY_PAUSED -> 10ms tier for 500ms, then back to 20ms on launcher.
+        detector.emitPaused(101_000L, "com.android.launcher")
+        engine.poll(nowMs = 101_010L)
+        assertEquals(AppRuleEngine.BURST_POLL_INTERVAL_MS, engine.nextPollDelayMs(nowMs = 101_200L))
+        assertEquals(AppRuleEngine.LAUNCHER_POLL_INTERVAL_MS, engine.nextPollDelayMs(nowMs = 101_600L))
+
+        // Non-launcher third-party app with debug ON -> 50ms tier once burst expires.
+        detector.emit(102_000L, "com.android.chrome")
+        engine.poll(nowMs = 102_100L)
+        assertEquals(AppRuleEngine.FAST_POLL_INTERVAL_MS, engine.nextPollDelayMs(nowMs = 102_100L))
+    }
+
+    @Test
+    fun `SHORTCUT_INVOCATION disables debugging before ACTIVITY_RESUMED and ignores stale invocations`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = true)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector(launcherPkg = "com.android.launcher")
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = true
+
+        // Stale shortcut invocation (> EARLY_TRIGGER_MAX_AGE_MS old) must be ignored.
+        detector.emitShortcutInvocation(90_000L, "com.vietinbank.ipay")
+        detector.emit(95_000L, "com.android.launcher")
+        engine.poll(nowMs = 95_100L)
+        assertTrue(gateway.devOptions)
+
+        // Fresh shortcut invocation turns debugging off BEFORE ACTIVITY_RESUMED arrives.
+        detector.emitShortcutInvocation(100_000L, "com.vietinbank.ipay")
+        engine.poll(nowMs = 100_020L)
+        assertFalse(gateway.devOptions)
+        assertFalse(gateway.adb)
+        assertFalse(gateway.wirelessAdb)
+        assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+
+        // Subsequent ACTIVITY_RESUMED keeps hold intact cleanly.
+        detector.emit(100_080L, "com.vietinbank.ipay", "com.vietinbank.ipay.MainActivity")
+        engine.poll(nowMs = 100_100L)
+        assertFalse(gateway.devOptions)
+        assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+    }
+
+    @Test
+    fun `STANDBY_BUCKET_CHANGED ACTIVE correlated with ACTIVITY_PAUSED disables early while uncorrelated push does not`() {
+        val gateway = FakeSettingsGateway(devOptions = true, adb = true, wirelessAdb = false)
+        val controller = DevSettingsController(gateway)
+        val detector = FakeForegroundDetector()
+        val engine = AppRuleEngine(prefs, controller, detector)
+
+        prefs.addSafeLaunchPackage("com.vietinbank.ipay")
+        prefs.autoAppRulesEnabled = true
+        prefs.autoRestoreOnExit = true
+
+        detector.emit(100_000L, "com.android.chrome")
+        engine.poll(nowMs = 100_100L)
+        assertTrue(gateway.devOptions)
+
+        // 1) Uncorrelated background bucket promotion (e.g. silent FCM push) -> must NOT turn off debugging.
+        detector.emitBucketActive(105_000L, "com.vietinbank.ipay")
+        engine.poll(nowMs = 105_020L)
+        assertTrue(gateway.devOptions)
+        engine.poll(nowMs = 106_000L)
+        assertTrue(gateway.devOptions)
+        assertEquals("", prefs.heldRulePackage)
+
+        // 2) STANDBY_BUCKET_CHANGED(ACTIVE) followed closely by ACTIVITY_PAUSED(chrome) -> disables early.
+        detector.emitBucketActive(110_000L, "com.vietinbank.ipay")
+        engine.poll(nowMs = 110_010L)
+        assertTrue(gateway.devOptions)
+        detector.emitPaused(110_020L, "com.android.chrome")
+        engine.poll(nowMs = 110_030L)
+        assertFalse(gateway.devOptions)
+        assertFalse(gateway.adb)
+        assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+
+        // Restore cleanly after EARLY_TRIGGER_GRACE_MS + RESTORE_DELAY_MS before testing reverse order.
+        detector.emit(112_000L, "com.android.chrome")
+        engine.poll(nowMs = 113_100L)
+        engine.poll(nowMs = 121_200L)
+        assertTrue(gateway.devOptions)
+
+        // 3) ACTIVITY_PAUSED followed closely by STANDBY_BUCKET_CHANGED(ACTIVE) -> disables immediately.
+        detector.emitPaused(125_000L, "com.android.chrome")
+        engine.poll(nowMs = 125_010L)
+        assertTrue(gateway.devOptions)
+        detector.emitBucketActive(125_025L, "com.vietinbank.ipay")
+        engine.poll(nowMs = 125_035L)
+        assertFalse(gateway.devOptions)
+        assertFalse(gateway.adb)
+        assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
     }
 }

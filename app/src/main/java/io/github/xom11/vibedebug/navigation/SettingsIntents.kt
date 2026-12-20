@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 
 object SettingsIntents {
@@ -90,6 +91,29 @@ object SettingsIntents {
         return Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.fromParts("package", packageName, null)
+        )
+    }
+
+    fun buildIgnoreBatteryOptimizationSettingsIntent(): Intent {
+        return Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val appContext = context.applicationContext ?: context
+        val pm = appContext.getSystemService(PowerManager::class.java) ?: return true
+        return runCatching { pm.isIgnoringBatteryOptimizations(appContext.packageName) }
+            .getOrDefault(true)
+    }
+
+    fun launchAppBatterySettings(context: Context): Boolean {
+        val pkg = context.packageName
+        return launchWithFallbacks(
+            context = context,
+            candidates = listOf(
+                { buildAppDetailsIntent(pkg) },
+                ::buildIgnoreBatteryOptimizationSettingsIntent,
+                ::buildRootSettingsFallbackIntent,
+            )
         )
     }
 

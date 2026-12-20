@@ -329,10 +329,10 @@ class DevSettingsController(private val gateway: SettingsGateway) {
 
         var changed = false
         if (turnOffDevOptions) {
-            val adbOk = gateway.putAdbEnabled(false)
-            val wifiOk = if (wirelessSupported) gateway.putWirelessAdbEnabled(false) else false
-            val devOk = gateway.putDevOptionsEnabled(false)
-            changed = devOk || (prevUsb && adbOk) || (prevWifi && wifiOk)
+            val adbOk = if (prevUsb) gateway.putAdbEnabled(false) else false
+            val wifiOk = if (wirelessSupported && prevWifi) gateway.putWirelessAdbEnabled(false) else false
+            val devOk = if (prevDev) gateway.putDevOptionsEnabled(false) else false
+            changed = devOk || adbOk || wifiOk
         } else {
             if (prevUsb) {
                 changed = gateway.putAdbEnabled(false) || changed

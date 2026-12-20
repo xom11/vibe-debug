@@ -100,6 +100,9 @@ class MainActivity : ComponentActivity() {
             var autoAppRulesEnabled by remember { mutableStateOf(preferences.autoAppRulesEnabled) }
             var autoRestoreOnExit by remember { mutableStateOf(preferences.autoRestoreOnExit) }
             var hasUsageAccess by remember { mutableStateOf(foregroundDetector.hasUsageAccess()) }
+            var isBatteryUnrestricted by remember {
+                mutableStateOf(SettingsIntents.isIgnoringBatteryOptimizations(applicationContext))
+            }
             var quickSurfaceState by remember {
                 mutableStateOf(QuickSurfaceHelper.readSurfaceState(applicationContext, preferences))
             }
@@ -121,6 +124,7 @@ class MainActivity : ComponentActivity() {
                 keepAwakeOnUsb = preferences.keepAwakeOnUsb
                 keepAwakeMode = preferences.keepAwakeMode
                 hasUsageAccess = foregroundDetector.hasUsageAccess()
+                isBatteryUnrestricted = SettingsIntents.isIgnoringBatteryOptimizations(applicationContext)
             }
 
             val syncKeepAwake = {
@@ -338,6 +342,7 @@ class MainActivity : ComponentActivity() {
                     autoAppRulesEnabled = autoAppRulesEnabled,
                     autoRestoreOnExit = autoRestoreOnExit,
                     hasUsageAccess = hasUsageAccess,
+                    isBatteryUnrestricted = isBatteryUnrestricted,
                     quickSurfaceState = quickSurfaceState,
                     wirelessWifiWarning = wirelessWifiWarning,
                     wirelessBlockedTick = wirelessBlockedTick,
@@ -478,6 +483,9 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenUsageAccessSettings = {
                         SettingsIntents.launchUsageAccessScreen(this@MainActivity)
+                    },
+                    onOpenBatterySettings = {
+                        SettingsIntents.launchAppBatterySettings(this@MainActivity)
                     },
                     onOpenBuildNumberScreen = {
                         SettingsIntents.launchBuildNumberScreen(this@MainActivity)

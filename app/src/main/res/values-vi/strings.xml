@@ -213,6 +213,11 @@
     <string name="usage_dialog_title">Cấp quyền Truy cập dữ liệu sử dụng</string>
     <string name="usage_dialog_body">Vibe Debug chỉ dùng quyền này cục bộ trên máy để nhận biết lúc bạn mở hoặc thoát ứng dụng đã chọn, từ đó tự tắt gỡ lỗi và tự bật lại.\n\nỨng dụng không có quyền INTERNET — dữ liệu sử dụng tuyệt đối không được lưu lại hay gửi ra ngoài.</string>
     <string name="usage_dialog_open_settings">Mở Cài đặt</string>
+    <string name="battery_opt_title">Pin chạy nền</string>
+    <string name="battery_opt_action">Cho phép nền</string>
+    <string name="battery_opt_dialog_title">Giữ App Guard phản hồi nhanh</string>
+    <string name="battery_opt_dialog_body">Chế độ tối ưu pin có thể bóp tiến trình nền của Vibe Debug khiến việc tắt gỡ lỗi bị trễ khi mở app ngân hàng.\n\nBấm Mở Cài đặt → Pin (Mức sử dụng pin) → bật \"Cho phép hoạt động dưới nền\" / \"Không hạn chế\".</string>
+    <string name="battery_opt_dialog_open_settings">Mở Cài đặt</string>
 
     <string name="watcher_notif_channel_name">Tự tắt gỡ lỗi theo ứng dụng</string>
     <string name="watcher_notif_channel_desc">Thông báo im lặng hiển thị khi Vibe Debug đang canh tự động tắt gỡ lỗi cho app đã chọn.</string>

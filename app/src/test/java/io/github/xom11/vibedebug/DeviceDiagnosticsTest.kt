@@ -26,6 +26,7 @@ class DeviceDiagnosticsTest {
         assertTrue(report.contains("API ${Build.VERSION.SDK_INT}"))
         assertTrue(report.contains("supported=${Build.VERSION.SDK_INT >= Build.VERSION_CODES.R}"))
         assertTrue(report.contains("WRITE_SECURE_SETTINGS="))
+        assertTrue(report.contains("batteryUnrestricted="))
         assertTrue(report.contains("launcher="))
         assertTrue(report.contains("intents:"))
     }

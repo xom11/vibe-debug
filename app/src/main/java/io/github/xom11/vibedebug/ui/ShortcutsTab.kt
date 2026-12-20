@@ -109,6 +109,7 @@ fun ShortcutsTab(
     autoAppRulesEnabled: Boolean = false,
     autoRestoreOnExit: Boolean = true,
     hasUsageAccess: Boolean = false,
+    isBatteryUnrestricted: Boolean = true,
     quickSurfaceState: QuickSurfaceState = QuickSurfaceState(),
     homePinFallbackTick: Int = 0,
     homePinFallbackKind: HomePinFallbackKind = HomePinFallbackKind.XIAOMI_PERMISSION,
@@ -130,6 +131,7 @@ fun ShortcutsTab(
     onAutoAppRulesEnabledChanged: (Boolean) -> Unit = {},
     onAutoRestoreOnExitChanged: (Boolean) -> Unit = {},
     onOpenUsageAccessSettings: () -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
     @Suppress("UNUSED_PARAMETER") onOpenDeveloperOptionsTop: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onRefreshState: () -> Unit,
 ) {
@@ -142,6 +144,7 @@ fun ShortcutsTab(
     var expandAllSavedApps by rememberSaveable { mutableStateOf(false) }
     var discoveredApps by remember { mutableStateOf<List<LaunchableApp>?>(null) }
     var showUsageDisclosure by rememberSaveable { mutableStateOf(false) }
+    var showBatteryOptDialog by rememberSaveable { mutableStateOf(false) }
     var activePinFallbackDialog by rememberSaveable { mutableStateOf<HomePinFallbackKind?>(null) }
     var removeWidgetDialogLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var removeShortcutDialogLabel by rememberSaveable { mutableStateOf<String?>(null) }
@@ -266,6 +269,7 @@ fun ShortcutsTab(
                     autoAppRulesEnabled = autoAppRulesEnabled,
                     autoRestoreOnExit = autoRestoreOnExit,
                     hasUsageAccess = hasUsageAccess,
+                    isBatteryUnrestricted = isBatteryUnrestricted,
                     onToggleAutoRules = { enabled ->
                         onAutoAppRulesEnabledChanged(enabled)
                         if (enabled && !hasUsageAccess) {
@@ -274,6 +278,7 @@ fun ShortcutsTab(
                     },
                     onToggleAutoRestore = onAutoRestoreOnExitChanged,
                     onRequestUsageAccess = { showUsageDisclosure = true },
+                    onOpenBatteryTip = { showBatteryOptDialog = true },
                 )
 
                 if (unaddedDetected.isNotEmpty()) {
@@ -462,6 +467,16 @@ fun ShortcutsTab(
                 onOpenUsageAccessSettings()
             },
             onDismiss = { showUsageDisclosure = false },
+        )
+    }
+
+    if (showBatteryOptDialog) {
+        BatteryOptimizationDisclosureDialog(
+            onOpenSettings = {
+                showBatteryOptDialog = false
+                onOpenBatterySettings()
+            },
+            onDismiss = { showBatteryOptDialog = false },
         )
     }
 
@@ -793,9 +808,11 @@ private fun AutoAppRulesCard(
     autoAppRulesEnabled: Boolean,
     autoRestoreOnExit: Boolean,
     hasUsageAccess: Boolean,
+    isBatteryUnrestricted: Boolean = true,
     onToggleAutoRules: (Boolean) -> Unit,
     onToggleAutoRestore: (Boolean) -> Unit,
     onRequestUsageAccess: () -> Unit,
+    onOpenBatteryTip: () -> Unit = {},
 ) {
     val palette = AppTheme.palette
     val subText = when {
@@ -828,6 +845,16 @@ private fun AutoAppRulesCard(
                         valueColor = palette.amber,
                     )
                 }
+                if (hasSavedApps && hasUsageAccess && !isBatteryUnrestricted) {
+                    RowDivider()
+                    ValueRow(
+                        title = stringResource(R.string.battery_opt_title),
+                        value = stringResource(R.string.battery_opt_action),
+                        modifier = Modifier.testTag("row_battery_optimization"),
+                        onClick = onOpenBatteryTip,
+                        valueColor = palette.amber,
+                    )
+                }
                 RowDivider()
                 SwitchRow(
                     title = stringResource(R.string.auto_restore_title),
@@ -855,6 +882,22 @@ private fun UsageAccessDisclosureDialog(
         title = stringResource(R.string.usage_dialog_title),
         body = stringResource(R.string.usage_dialog_body),
         confirmText = stringResource(R.string.usage_dialog_open_settings),
+        onConfirm = onOpenSettings,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+private fun BatteryOptimizationDisclosureDialog(
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    PermissionDisclosureDialog(
+        dialogTag = "dialog_battery_optimization_tip",
+        confirmButtonTag = "btn_open_battery_settings",
+        title = stringResource(R.string.battery_opt_dialog_title),
+        body = stringResource(R.string.battery_opt_dialog_body),
+        confirmText = stringResource(R.string.battery_opt_dialog_open_settings),
         onConfirm = onOpenSettings,
         onDismiss = onDismiss,
     )

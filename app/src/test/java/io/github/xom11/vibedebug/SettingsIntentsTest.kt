@@ -121,5 +121,8 @@ class SettingsIntentsTest {
         val details = SettingsIntents.buildAppDetailsIntent("io.github.xom11.vibedebug")
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, details.action)
         assertEquals("package:io.github.xom11.vibedebug", details.dataString)
+
+        val batterySettings = SettingsIntents.buildIgnoreBatteryOptimizationSettingsIntent()
+        assertEquals(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, batterySettings.action)
     }
 }

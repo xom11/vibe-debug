@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Process
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -55,6 +56,7 @@ class AppWatcherService : Service() {
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (destroyed) return
+            val startUptime = SystemClock.uptimeMillis()
             val keepRunning = runCatching { engine.poll() }.getOrDefault(false)
             updateNotificationIfNeeded()
             if (!keepRunning && !shouldRun(applicationContext)) {
@@ -62,7 +64,9 @@ class AppWatcherService : Service() {
                 return
             }
             if (!destroyed && detector.isScreenInteractive()) {
-                workerHandler?.postDelayed(this, engine.nextPollDelayMs())
+                val elapsed = (SystemClock.uptimeMillis() - startUptime).coerceAtLeast(0L)
+                val delay = (engine.nextPollDelayMs() - elapsed).coerceAtLeast(MIN_POST_DELAY_MS)
+                workerHandler?.postDelayed(this, delay)
             }
         }
     }
@@ -81,7 +85,16 @@ class AppWatcherService : Service() {
             detector = detector,
             autoOffManager = AutoOffManager(appContext, prefs),
             isUsbAdbOverAc = { isUsbAdbOverAcActive(appContext) },
-            onSurfaceSync = { QuickSurfaceHelper.syncAllSurfaces(appContext) },
+            onSurfaceSync = {
+                val handler = workerHandler
+                if (handler != null) {
+                    handler.post {
+                        if (!destroyed) QuickSurfaceHelper.syncAllSurfaces(appContext)
+                    }
+                } else {
+                    QuickSurfaceHelper.syncAllSurfaces(appContext)
+                }
+            },
         )
 
         ensureNotificationChannel()
@@ -98,7 +111,7 @@ class AppWatcherService : Service() {
             engine.markLaunchedFromUi(pendingPkg, pendingAt)
         }
 
-        workerThread = HandlerThread("VibeDebugAppWatcher", Process.THREAD_PRIORITY_MORE_FAVORABLE).apply {
+        workerThread = HandlerThread("VibeDebugAppWatcher", Process.THREAD_PRIORITY_FOREGROUND).apply {
             start()
             workerHandler = Handler(looper)
         }
@@ -123,7 +136,6 @@ class AppWatcherService : Service() {
                         workerHandler?.removeCallbacks(pollRunnable)
                     }
                     Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
-                        engine.invalidatePermissionCache()
                         scheduleImmediatePoll()
                     }
                 }
@@ -368,6 +380,7 @@ class AppWatcherService : Service() {
         const val ACTION_RESTORE_NOW = "io.github.xom11.vibedebug.ACTION_RESTORE_NOW"
         const val NOTIFICATION_CHANNEL_ID = "vibe_debug_app_rules"
         const val NOTIFICATION_ID = 2001
+        private const val MIN_POST_DELAY_MS = 5L
 
         @Volatile
         private var activeInstance: AppWatcherService? = null

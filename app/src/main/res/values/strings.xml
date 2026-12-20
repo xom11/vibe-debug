@@ -213,6 +213,11 @@
     <string name="usage_dialog_title">Allow Usage Access</string>
     <string name="usage_dialog_body">Vibe Debug uses Usage Access solely on your device to detect when one of your selected apps opens or closes so it can turn debugging off and restore it afterward.\n\nThis app has no INTERNET permission — no app usage data is ever stored, logged, or sent off your device.</string>
     <string name="usage_dialog_open_settings">Open Settings</string>
+    <string name="battery_opt_title">Background battery</string>
+    <string name="battery_opt_action">Allow unrestricted</string>
+    <string name="battery_opt_dialog_title">Keep App Guard responsive</string>
+    <string name="battery_opt_dialog_body">Battery optimization can throttle Vibe Debug in the background and delay detecting banking apps.\n\nTap Open Settings → Battery (or Battery usage) → enable \"Allow background activity\" / \"Unrestricted\".</string>
+    <string name="battery_opt_dialog_open_settings">Open Settings</string>
 
     <string name="watcher_notif_channel_name">Auto-disable for strict apps</string>
     <string name="watcher_notif_channel_desc">Silent status shown while Vibe Debug automatically turns off debugging for selected apps.</string>
