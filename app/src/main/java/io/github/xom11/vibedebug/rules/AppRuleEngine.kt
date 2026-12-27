@@ -37,6 +37,7 @@ data class ForegroundEventsSnapshot(
     val latestBucketActivePackage: String? = null,
     val latestBucketActiveAtMs: Long = 0L,
     val transientResumedAtMs: Long = 0L,
+    val latestActivityAtMs: Long = 0L,
     val maxEventTs: Long = 0L,
 )
 
@@ -156,6 +157,7 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
         var latestBucketActivePackage: String? = null
         var latestBucketActiveAtMs = 0L
         var transientResumedAtMs = 0L
+        var latestActivityAtMs = 0L
         var maxEventTs = 0L
 
         while (events.hasNextEvent()) {
@@ -164,6 +166,7 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
             val isTrackedEvent = eventType == resumedEventType ||
                 eventType == pausedEventType ||
                 (hasStoppedType && eventType == UsageEvents.Event.ACTIVITY_STOPPED) ||
+                eventType == UsageEvents.Event.USER_INTERACTION ||
                 eventType == UsageEvents.Event.SHORTCUT_INVOCATION ||
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                     eventType == UsageEvents.Event.STANDBY_BUCKET_CHANGED)
@@ -176,6 +179,17 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
 
             val pkg = event.packageName
             if (pkg.isNullOrBlank()) continue
+
+            if (
+                eventType == resumedEventType ||
+                eventType == pausedEventType ||
+                (hasStoppedType && eventType == UsageEvents.Event.ACTIVITY_STOPPED) ||
+                eventType == UsageEvents.Event.USER_INTERACTION
+            ) {
+                if (ts > latestActivityAtMs) {
+                    latestActivityAtMs = ts
+                }
+            }
 
             when {
                 eventType == resumedEventType -> {
@@ -236,6 +250,7 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
             latestBucketActivePackage = latestBucketActivePackage,
             latestBucketActiveAtMs = latestBucketActiveAtMs,
             transientResumedAtMs = transientResumedAtMs,
+            latestActivityAtMs = latestActivityAtMs,
             maxEventTs = maxEventTs,
         )
     }
@@ -264,6 +279,7 @@ class AndroidForegroundAppDetector(context: Context) : ForegroundAppDetector {
                         resumedEventType,
                         pausedEventType,
                         UsageEvents.Event.ACTIVITY_STOPPED,
+                        UsageEvents.Event.USER_INTERACTION,
                         UsageEvents.Event.SHORTCUT_INVOCATION,
                         UsageEvents.Event.STANDBY_BUCKET_CHANGED,
                     )
@@ -293,6 +309,7 @@ class AppRuleEngine(
     private val autoOffManager: AutoOffManager? = null,
     private val isUsbAdbOverAc: () -> Boolean = { false },
     private val onSurfaceSync: () -> Unit = {},
+    private val onActivityDetected: (Long) -> Unit = {},
 ) {
 
     private var currentForeground: String? = null
@@ -396,6 +413,9 @@ class AppRuleEngine(
         lastPollNowMs = nowMs
         if (snapshot.maxEventTs > lastEventTs) {
             lastEventTs = snapshot.maxEventTs
+        }
+        if (snapshot.latestActivityAtMs > 0L) {
+            onActivityDetected(snapshot.latestActivityAtMs)
         }
         if (snapshot.transientResumedAtMs > lastTransientResumedTs) {
             lastTransientResumedTs = snapshot.transientResumedAtMs
@@ -702,6 +722,7 @@ class AppRuleEngine(
         val debugOn = isAnyDebugEnabled(state)
         cachedBlockedByPolicy = state.blockedByPolicy
         cachedAnyDebugEnabled = debugOn
+        syncKeepAwakeWithMode()
         if (debugOn && prefs.heldRulePackage.isNotEmpty()) {
             prefs.clearRuleHold()
             restoreDeadlineMs = 0L

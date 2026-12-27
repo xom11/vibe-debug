@@ -90,6 +90,7 @@ interface SettingsGateway {
     fun getKeepAwakeMask(): Int = if (isKeepAwakeEnabled()) SettingsKeys.STAY_ON_MASK else 0
     fun isWifiEnabled(): Boolean = true
     fun isDebuggingBlockedByPolicy(): Boolean = false
+    fun getScreenOffTimeoutMs(): Int = -1
     fun putDevOptionsEnabled(enabled: Boolean): Boolean
     fun putAdbEnabled(enabled: Boolean): Boolean
     fun putWirelessAdbEnabled(enabled: Boolean): Boolean
@@ -136,6 +137,14 @@ class AndroidSettingsGateway(private val context: Context) : SettingsGateway {
             userManager.hasUserRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES)
         } catch (_: Exception) {
             false
+        }
+    }
+
+    override fun getScreenOffTimeoutMs(): Int {
+        return try {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT)
+        } catch (_: Exception) {
+            -1
         }
     }
 
@@ -280,9 +289,9 @@ class DevSettingsController(private val gateway: SettingsGateway) {
         mode: KeepAwakeMode = KeepAwakeMode.USB_ONLY,
         usbAdbOverAc: Boolean = false,
     ) {
-        if (!keepAwakeOnUsb || !gateway.hasWriteSecureSettings()) return
+        if (!gateway.hasWriteSecureSettings()) return
         val desiredMask = resolveKeepAwakeMask(
-            keepAwakeOnUsb = true,
+            keepAwakeOnUsb = keepAwakeOnUsb,
             adbEnabled = gateway.isAdbEnabled(),
             blockedByPolicy = gateway.isDebuggingBlockedByPolicy(),
             mode = mode,

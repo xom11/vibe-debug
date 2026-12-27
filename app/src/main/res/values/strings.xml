@@ -116,12 +116,13 @@
     <string name="awake_while_charging">While charging</string>
     <string name="awake_off">Off</string>
     <string name="awake_mode_a_hint">Open Settings</string>
-    <string name="usb_awake_card_title">Awake on USB Debug</string>
+    <string name="usb_awake_card_title">Awake while Debugging</string>
     <string name="usb_awake_sub_active">Active · All chargers</string>
     <string name="usb_awake_sub_active_usb">Active · USB port only</string>
-    <string name="usb_awake_sub_armed">Auto when USB Debug is on</string>
-    <string name="usb_awake_setup_title">Keep screen awake while USB Debugging</string>
-    <string name="usb_awake_setup_subtitle">Keeps the screen awake while USB Debugging is ON (skips wall/wireless chargers by default), then restores normal sleep when USB Debugging turns OFF.</string>
+    <string name="usb_awake_sub_active_wireless">Active · Wireless debug</string>
+    <string name="usb_awake_sub_armed">Auto when debugging is on</string>
+    <string name="usb_awake_setup_title">Keep screen awake while debugging</string>
+    <string name="usb_awake_setup_subtitle">Keeps the screen awake while USB or Wireless Debugging is ON (skips wall/wireless chargers by default for USB; dims without locking over Wi-Fi and sleeps automatically once idle or off).</string>
     <string name="usb_awake_mode_label">Keep awake on</string>
     <string name="usb_awake_mode_usb_only">USB port only</string>
     <string name="usb_awake_mode_all_chargers">All chargers</string>
@@ -251,6 +252,8 @@
     <string name="watcher_notif_holding_title">Debugging paused for %s</string>
     <string name="watcher_notif_holding_restore_body">Will restore shortly after you leave the app.</string>
     <string name="watcher_notif_holding_stay_off_body">Kept off for smooth re-entry · Tap Restore when done.</string>
+    <string name="watcher_notif_wireless_awake_title">Keeping screen dim &amp; awake</string>
+    <string name="watcher_notif_wireless_awake_body">Active during Wireless Debugging · Auto-sleeps once idle or off.</string>
     <string name="watcher_notif_action_restore">Restore</string>
     <string name="watcher_notif_action_stop">Stop</string>
 

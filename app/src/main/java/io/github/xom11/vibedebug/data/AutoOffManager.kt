@@ -112,6 +112,7 @@ class AutoOffReceiver : BroadcastReceiver() {
             mode = prefs.keepAwakeMode,
             usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(appContext),
         )
+        AppWatcherService.sync(appContext)
         AutoOffManager(appContext, prefs).cancel()
         QuickSurfaceHelper.syncAllSurfaces(appContext)
     }

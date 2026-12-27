@@ -1,0 +1,3 @@
+• Tự động giữ màn hình mờ & không khoá khi đang bật Gỡ lỗi Wi-Fi, tự nhả khi hết phiên chờ, tắt màn hình hoặc tắt gỡ lỗi
+• Cải thiện độ ổn định nhận diện ứng dụng của Bảo vệ app kèm hướng dẫn tắt tối ưu hoá pin nền
+• Bổ sung nhật ký chẩn đoán App Guard cục bộ (tối đa 100 sự kiện, không lưu tên app hay nội dung màn hình) có thể tạm dừng, sao chép hoặc xoá

@@ -293,7 +293,11 @@ fun HomeTab(
         }
         val keepAwakeActive = if (hasWritePermission) keepAwakeOnUsb else devState.keepAwakeEnabled
         val keepAwakeSubtitle = when {
-            hasWritePermission && keepAwakeOnUsb && devState.adbEnabled && !devState.blockedByPolicy ->
+            hasWritePermission && keepAwakeOnUsb && !devState.adbEnabled && devState.wirelessAdbEnabled &&
+                !devState.blockedByPolicy ->
+                stringResource(R.string.usb_awake_sub_active_wireless)
+            hasWritePermission && keepAwakeOnUsb && (devState.adbEnabled || devState.wirelessAdbEnabled) &&
+                !devState.blockedByPolicy ->
                 stringResource(
                     if (keepAwakeMode == KeepAwakeMode.USB_ONLY) R.string.usb_awake_sub_active_usb
                     else R.string.usb_awake_sub_active

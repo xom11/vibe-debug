@@ -3,7 +3,7 @@
 ## 1. App Identity & Google Play Compliance
 
 - **Package Name:** `io.github.xom11.vibedebug`
-- **Version:** `2.3.5` (`versionCode = 15`)
+- **Version:** `2.3.6` (`versionCode = 16`)
 - **App Name:**
   - English (`res/values/strings.xml`): `Vibe Debug`
   - Vietnamese (`res/values-vi/strings.xml`): `Vibe Debug`
@@ -21,6 +21,7 @@
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
@@ -29,7 +30,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     ```
-  - **Strict prohibitions:** ZERO `INTERNET`, ZERO `ACCESS_NETWORK_STATE`, ZERO `SYSTEM_ALERT_WINDOW`, ZERO `AccessibilityService`, ZERO `SCHEDULE_EXACT_ALARM`, ZERO `WAKE_LOCK`, ZERO `QUERY_ALL_PACKAGES`, ZERO ads, ZERO analytics/telemetry SDKs.
+  - **Strict prohibitions:** ZERO `INTERNET`, ZERO `ACCESS_NETWORK_STATE`, ZERO `SYSTEM_ALERT_WINDOW`, ZERO `AccessibilityService`, ZERO `SCHEDULE_EXACT_ALARM`, ZERO `WRITE_SETTINGS`, ZERO `QUERY_ALL_PACKAGES`, ZERO ads, ZERO analytics/telemetry SDKs.
 - **Launcher Icon:**
   - Custom vector adaptive icon (`ic_launcher_foreground`, `ic_launcher_background`, and Android 13+ `monochrome` layer) depicting a stylized USB plug + toggle switch.
   - Do **not** reuse or imitate the Android green robot or stock Android Settings gear icon.
@@ -48,7 +49,8 @@ Read the four system flags from `Settings.Global` (reading requires zero permiss
 | Developer Options | `Settings.Global.DEVELOPMENT_SETTINGS_ENABLED` (`"development_settings_enabled"`) | API 26+ |
 | USB Debugging | `Settings.Global.ADB_ENABLED` (`"adb_enabled"`) | API 26+ |
 | Wireless Debugging | `"adb_wifi_enabled"` | API 30 (Android 11)+ |
-| Keep Awake | `Settings.Global.STAY_ON_WHILE_PLUGGED_IN` (`"stay_on_while_plugged_in"`, mask `7` / `0`) | API 26+ |
+| Keep Awake (USB) | `Settings.Global.STAY_ON_WHILE_PLUGGED_IN` (`"stay_on_while_plugged_in"`, mask `2` / `3` / `7` / `0`) | API 26+ |
+| Keep Awake (Wireless) | Bounded `PowerManager.SCREEN_DIM_WAKE_LOCK` held by `AppWatcherService` (dims to minimum brightness without locking after normal `screen_off_timeout`, refreshes on session activity, auto-releases on idle timeout, screen-off, or wireless debug off) | API 30+ |
 
 - Check enterprise restriction `UserManager.DISALLOW_DEBUGGING_FEATURES` (`blockedByPolicy`). When blocked, surface a clear policy banner, disable debug toggles in UI/tiles/widget/Safe Launch, and never attempt to override device policies.
 - Observe changes continuously via `ContentObserver` on all supported URIs, and refresh state + `WRITE_SECURE_SETTINGS` check (`checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED`) + `AutoOffManager.resync(...)` + `QuickSurfaceHelper.syncAllSurfaces(...)` on `Lifecycle.Event.ON_RESUME`.
@@ -74,7 +76,7 @@ The app uses a responsive 3-tab layout (`HomeTab`, `ShortcutsTab`, `SetupTab`) s
   - **Wireless Debugging wide card** (Android 11+): instant 1-tap switch in Mode B; jumps to `toggle_adb_wireless` (or Build Number if Dev OFF) in Mode A.
   - **Equal-height 2-column cards (`IntrinsicSize.Max`):**
     - **Developer Options:** instant 1-tap cascade off (`adb_enabled=0`, `adb_wifi_enabled=0`, `development_settings_enabled=0`) in Mode B; jumps to top of Developer Options in Mode A (with a concise subtitle hint when ON in Mode A: *"On · Turn off if an app blocks debug"*).
-    - **Awake on USB Debug (`keepAwakeOnUsb`):** 1-tap toggle in Mode B that automatically turns `stay_on_while_plugged_in` (`7`) ON while USB Debugging is active and restores `0` as soon as USB Debugging turns off; opens Developer Options in Mode A.
+    - **Awake while Debugging (`keepAwakeOnUsb`):** 1-tap toggle in Mode B that automatically turns `stay_on_while_plugged_in` ON while USB Debugging is active and restores `0` as soon as USB Debugging turns off; while Wireless Debugging is active, holds a bounded `PowerManager.SCREEN_DIM_WAKE_LOCK` (dimming to minimum brightness without locking after normal screen timeout, refreshing on session activity, and automatically releasing once idle or when debugging turns off); opens Developer Options in Mode A.
 
 ### Tab 2: Shortcuts (`ShortcutsTab`)
 - **Quick Settings Shade (`card_qs_tiles`):** Clean 2-switch row (**USB Debug**, **Wireless Debug** on Android 11+) with live added-state tracking (`QuickSurfaceHelper.readSurfaceState`, `BaseDebugTileService`, `AppPreferences`). Toggles via `StatusBarManager.requestAddTileService` (or manual instructions dialog pre-API 33) and component disable + `sysui_qs_tiles` cleanup.
@@ -94,7 +96,7 @@ The app uses a responsive 3-tab layout (`HomeTab`, `ShortcutsTab`, `SetupTab`) s
     - **Xiaomi / Redmi / POCO:** Shows `pm grant`, HyperOS/MIUI *"USB debugging (Security settings)"* note, and reinstall fallback.
     - **Other brands:** Shows `pm grant` plus reinstall fallback.
 - **USB Debug Automation (Mode B only):**
-  - `Keep screen awake while USB Debugging` (`keepAwakeOnUsb`): automatically sets `stay_on_while_plugged_in = 7` and `FLAG_KEEP_SCREEN_ON` when USB Debugging turns ON, and restores `0` when USB Debugging turns OFF across all surfaces.
+  - `Keep screen awake while debugging` (`keepAwakeOnUsb`): automatically sets `stay_on_while_plugged_in` when USB Debugging turns ON and restores `0` when it turns OFF; while Wireless Debugging is ON, `AppWatcherService` holds a bounded `PowerManager.SCREEN_DIM_WAKE_LOCK` so the screen dims to minimum brightness without locking after the normal screen timeout, refreshes on user/ADB session activity, and automatically releases so the screen sleeps once idle or when debugging turns OFF across all surfaces.
   - Auto-Off timer toggle + `15 / 30 / 60 min` segmented control (disabled with clear *"Requires 1-Tap Mode"* helper text in Mode A). Uses standard inexact `AlarmManager.setAndAllowWhileIdle` via `AutoOffManager` & `AutoOffReceiver`.
 - **Appearance & Behavior:**
   - Theme selector (`System` | `Dark` | `Light`).

@@ -119,9 +119,10 @@
     <string name="usb_awake_card_title">Giữ sáng khi gỡ lỗi</string>
     <string name="usb_awake_sub_active">Đang giữ sáng · Mọi nguồn sạc</string>
     <string name="usb_awake_sub_active_usb">Đang giữ sáng · Chỉ cổng USB</string>
-    <string name="usb_awake_sub_armed">Tự bật khi cắm Gỡ lỗi USB</string>
-    <string name="usb_awake_setup_title">Giữ sáng &amp; không khoá khi cắm Gỡ lỗi USB</string>
-    <string name="usb_awake_setup_subtitle">Giữ màn hình sáng khi bật Gỡ lỗi USB (mặc định bỏ qua củ sạc tường &amp; sạc không dây), tự trả về bình thường khi tắt Gỡ lỗi USB.</string>
+    <string name="usb_awake_sub_active_wireless">Đang giữ sáng · Gỡ lỗi Wi-Fi</string>
+    <string name="usb_awake_sub_armed">Tự bật khi đang gỡ lỗi</string>
+    <string name="usb_awake_setup_title">Giữ sáng &amp; không khoá khi đang gỡ lỗi</string>
+    <string name="usb_awake_setup_subtitle">Giữ màn hình không khoá khi bật Gỡ lỗi USB hoặc Wi-Fi (mặc định bỏ qua củ sạc tường &amp; sạc không dây với USB; đưa về độ sáng tối khi chờ qua Wi-Fi và tự tắt khi xong hoặc tắt gỡ lỗi).</string>
     <string name="usb_awake_mode_label">Nguồn giữ sáng</string>
     <string name="usb_awake_mode_usb_only">Chỉ cổng USB</string>
     <string name="usb_awake_mode_all_chargers">Mọi nguồn sạc</string>
@@ -250,6 +251,8 @@
     <string name="watcher_notif_holding_title">Đã tạm tắt gỡ lỗi cho %s</string>
     <string name="watcher_notif_holding_restore_body">Sẽ tự bật lại sau khi bạn thoát ứng dụng.</string>
     <string name="watcher_notif_holding_stay_off_body">Đang giữ tắt để vào lại mượt · Bấm Bật lại khi dùng xong.</string>
+    <string name="watcher_notif_wireless_awake_title">Đang giữ mờ &amp; không khoá màn hình</string>
+    <string name="watcher_notif_wireless_awake_body">Hoạt động khi bật Gỡ lỗi Wi-Fi · Tự tắt khi hết phiên hoặc tắt gỡ lỗi.</string>
     <string name="watcher_notif_action_restore">Bật lại</string>
     <string name="watcher_notif_action_stop">Dừng</string>
 

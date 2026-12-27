@@ -7,6 +7,7 @@ import io.github.xom11.vibedebug.R
 import io.github.xom11.vibedebug.data.AppPreferences
 import io.github.xom11.vibedebug.data.WirelessSwitchResult
 import io.github.xom11.vibedebug.navigation.SettingsIntents
+import io.github.xom11.vibedebug.rules.AppWatcherService
 import io.github.xom11.vibedebug.shortcut.QuickSurfaceHelper
 
 /** Quick Settings tile for Wireless Debugging (Android 11+). */
@@ -44,9 +45,11 @@ class WirelessDebugTileService : BaseDebugTileService() {
             return
         }
         if (controller.hasWritePermission()) {
-            AppPreferences(applicationContext).clearRuleHold()
+            val prefs = AppPreferences(applicationContext)
+            prefs.clearRuleHold()
             if (state.wirelessAdbEnabled) {
                 controller.setWirelessDebugging(false)
+                syncKeepAwake(prefs)
                 syncAllSurfaces()
             } else {
                 when (controller.setWirelessDebuggingWithResult(true)) {
@@ -55,10 +58,12 @@ class WirelessDebugTileService : BaseDebugTileService() {
                         QuickSurfaceHelper.showMainToast(applicationContext, R.string.wireless_err_need_wifi)
                     }
                     WirelessSwitchResult.UPDATED -> {
+                        syncKeepAwake(prefs)
                         syncAllSurfaces()
                         Handler(Looper.getMainLooper()).postDelayed(
                             {
                                 if (!controller.readState().wirelessAdbEnabled) {
+                                    syncKeepAwake(prefs)
                                     syncAllSurfaces()
                                     QuickSurfaceHelper.showMainToast(
                                         applicationContext,
@@ -77,5 +82,14 @@ class WirelessDebugTileService : BaseDebugTileService() {
                 SettingsIntents.buildEnableWirelessAdbIntent()
             }
         }
+    }
+
+    private fun syncKeepAwake(prefs: AppPreferences) {
+        controller.syncKeepAwakeWithUsb(
+            keepAwakeOnUsb = prefs.keepAwakeOnUsb,
+            mode = prefs.keepAwakeMode,
+            usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(applicationContext),
+        )
+        AppWatcherService.sync(applicationContext)
     }
 }

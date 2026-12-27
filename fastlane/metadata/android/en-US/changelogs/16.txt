@@ -1,0 +1,3 @@
+• Keep screen dim & unlocked while Wireless Debugging is active, auto-releasing on idle timeout, screen-off, or when debugging turns off
+• Refined App Guard foreground tracking with background battery optimization guidance
+• Added a bounded on-device App Guard diagnostic log (up to 100 events, no app names or screen content) with pause, copy, and clear controls

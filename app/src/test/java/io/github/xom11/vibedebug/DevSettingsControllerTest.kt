@@ -21,7 +21,8 @@ class DevSettingsControllerTest {
         var keepAwake: Boolean = false,
         var awakeMask: Int = if (keepAwake) SettingsKeys.STAY_ON_MASK else 0,
         var blockedByPolicy: Boolean = false,
-        var wifiEnabled: Boolean = true
+        var wifiEnabled: Boolean = true,
+        var screenOffTimeout: Int = 30_000,
     ) : SettingsGateway {
         val writeLog = mutableListOf<Pair<String, Boolean>>()
         var keepAwakeReads = 0
@@ -44,6 +45,7 @@ class DevSettingsControllerTest {
             return wifiEnabled
         }
         override fun isDebuggingBlockedByPolicy(): Boolean = blockedByPolicy
+        override fun getScreenOffTimeoutMs(): Int = screenOffTimeout
 
         override fun putDevOptionsEnabled(enabled: Boolean): Boolean {
             if (!hasPermission) return false

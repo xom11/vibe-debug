@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
                     mode = preferences.keepAwakeMode,
                     usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(applicationContext),
                 )
+                AppWatcherService.sync(applicationContext)
             }
 
             val schedulePostPinRefresh: () -> Unit = {
@@ -403,11 +404,7 @@ class MainActivity : ComponentActivity() {
                         if (sim != null) {
                             previewState = sim.copy(keepAwakeEnabled = enabled && sim.adbEnabled)
                         } else {
-                            if (enabled) {
-                                syncKeepAwake()
-                            } else {
-                                controller.setKeepAwake(false)
-                            }
+                            syncKeepAwake()
                             refreshLiveState()
                         }
                     },
@@ -569,6 +566,7 @@ class MainActivity : ComponentActivity() {
                             pendingWirelessEnableAtMs = 0L
                             wirelessWifiWarning = false
                             controller.setWirelessDebugging(false)
+                            syncKeepAwake()
                             refreshLiveState()
                         } else {
                             preferences.clearRuleHold()
@@ -582,6 +580,7 @@ class MainActivity : ComponentActivity() {
                                 WirelessSwitchResult.UPDATED -> {
                                     val attemptAt = SystemClock.elapsedRealtime()
                                     pendingWirelessEnableAtMs = attemptAt
+                                    syncKeepAwake()
                                     refreshLiveState()
                                     surfaceRefreshScope.launch {
                                         listOf(250L, 650L).forEach { delayMs ->

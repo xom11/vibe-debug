@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.database.ContentObserver
@@ -45,19 +46,66 @@ class AppWatcherService : Service() {
     private lateinit var controller: DevSettingsController
     private lateinit var detector: AndroidForegroundAppDetector
     internal lateinit var engine: AppRuleEngine
+    internal lateinit var wirelessKeepAwake: WirelessKeepAwakeController
 
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
     private var screenReceiver: BroadcastReceiver? = null
     private var usbStateReceiver: BroadcastReceiver? = null
     private var settingsObserver: ContentObserver? = null
+    private var prefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var lastNotificationSignature: String? = null
+    private var lastWirelessActivityQueryMs: Long = 0L
     @Volatile
     private var destroyed = false
+
+    private val wirelessIdleRunnable = Runnable {
+        if (destroyed) return@Runnable
+        val holding = wirelessKeepAwake.onIdleTimeoutCheck()
+        scheduleWirelessMaintenance(holding)
+        updateNotificationIfNeeded()
+    }
+
+    private val wirelessActivityPollRunnable = object : Runnable {
+        override fun run() {
+            if (destroyed) return
+            if (shouldRunAppGuard(applicationContext) || !wirelessKeepAwake.isHolding() || !detector.isScreenInteractive()) {
+                return
+            }
+            if (!detector.hasUsageAccess()) return
+            val nowMs = System.currentTimeMillis()
+            val fromMs = if (lastWirelessActivityQueryMs == 0L) {
+                (nowMs - WIRELESS_ACTIVITY_POLL_MS).coerceAtLeast(0L)
+            } else {
+                (lastWirelessActivityQueryMs - WIRELESS_QUERY_OVERLAP_MS).coerceAtLeast(0L)
+            }
+            lastWirelessActivityQueryMs = nowMs
+            val snapshot = runCatching {
+                detector.queryForegroundEvents(
+                    fromMs = fromMs,
+                    toMs = nowMs,
+                    transientPackages = AppRuleEngine.TRANSIENT_PACKAGES,
+                )
+            }.getOrNull()
+            if (snapshot != null && snapshot.latestActivityAtMs > 0L) {
+                handleWirelessActivity(snapshot.latestActivityAtMs, nowMs)
+            }
+            if (!destroyed && wirelessKeepAwake.isHolding() && detector.isScreenInteractive()) {
+                workerHandler?.postDelayed(this, WIRELESS_ACTIVITY_POLL_MS)
+            }
+        }
+    }
 
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (destroyed) return
+            if (!shouldRunAppGuard(applicationContext)) {
+                updateNotificationIfNeeded()
+                if (!shouldRun(applicationContext)) {
+                    stopSelf()
+                }
+                return
+            }
             val startUptime = SystemClock.uptimeMillis()
             val keepRunning = runCatching { engine.poll() }
                 .onFailure { prefs.guardLog.record(GuardEvent.POLL_FAILED) }
@@ -67,7 +115,7 @@ class AppWatcherService : Service() {
                 stopSelf()
                 return
             }
-            if (!destroyed && detector.isScreenInteractive()) {
+            if (!destroyed && keepRunning && detector.isScreenInteractive()) {
                 val elapsed = (SystemClock.uptimeMillis() - startUptime).coerceAtLeast(0L)
                 val delay = (engine.nextPollDelayMs() - elapsed).coerceAtLeast(MIN_POST_DELAY_MS)
                 workerHandler?.postDelayed(this, delay)
@@ -83,6 +131,7 @@ class AppWatcherService : Service() {
         gateway = AndroidSettingsGateway(appContext)
         controller = DevSettingsController(gateway)
         detector = AndroidForegroundAppDetector(appContext)
+        wirelessKeepAwake = WirelessKeepAwakeController(AndroidDimWakeLockHandle(appContext))
         engine = AppRuleEngine(
             prefs = prefs,
             controller = controller,
@@ -98,6 +147,9 @@ class AppWatcherService : Service() {
                 } else {
                     QuickSurfaceHelper.syncAllSurfaces(appContext)
                 }
+            },
+            onActivityDetected = { activityAtMs ->
+                handleWirelessActivity(activityAtMs)
             },
         )
 
@@ -124,8 +176,9 @@ class AppWatcherService : Service() {
             override fun onChange(selfChange: Boolean) {
                 if (destroyed) return
                 val debugOn = engine.onExternalSettingsChanged()
+                syncWirelessKeepAwake()
                 updateNotificationIfNeeded()
-                if (debugOn && detector.isScreenInteractive()) {
+                if (debugOn && detector.isScreenInteractive() && shouldRunAppGuard(applicationContext)) {
                     scheduleImmediatePoll()
                 }
             }
@@ -133,14 +186,36 @@ class AppWatcherService : Service() {
         gateway.registerObserver(observer)
         settingsObserver = observer
 
+        val sharedPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            workerHandler?.post {
+                if (!destroyed) {
+                    syncKeepAwakeForUsb(null)
+                    syncWirelessKeepAwake()
+                }
+            }
+        }
+        prefs.registerChangeListener(sharedPrefListener)
+        prefListener = sharedPrefListener
+
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent?) {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
                         workerHandler?.removeCallbacks(pollRunnable)
+                        workerHandler?.removeCallbacks(wirelessIdleRunnable)
+                        workerHandler?.removeCallbacks(wirelessActivityPollRunnable)
+                        workerHandler?.post {
+                            if (!destroyed) {
+                                wirelessKeepAwake.onScreenOff()
+                            }
+                        }
                     }
                     Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
-                        scheduleImmediatePoll()
+                        workerHandler?.post {
+                            if (!destroyed) {
+                                handleScreenOn()
+                            }
+                        }
                     }
                 }
             }
@@ -169,7 +244,10 @@ class AppWatcherService : Service() {
 
         prefs.guardLog.record(GuardEvent.START)
         activeInstance = this
-        workerHandler?.post { syncKeepAwakeForUsb(null) }
+        workerHandler?.post {
+            syncKeepAwakeForUsb(null)
+            syncWirelessKeepAwake()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -183,19 +261,44 @@ class AppWatcherService : Service() {
             workerHandler?.removeCallbacks(pollRunnable)
             engine.releaseHoldOnStop()
             QuickSurfaceHelper.syncAllSurfaces(applicationContext)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        if (intent?.action == ACTION_RESTORE_NOW) {
-            engine.restoreHeldState()
             updateNotificationIfNeeded()
             if (!shouldRun(applicationContext)) {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            engine.invalidatePermissionCache()
-            scheduleImmediatePoll()
+            workerHandler?.post { syncWirelessKeepAwake() }
+            return START_STICKY
+        }
+
+        if (intent?.action == ACTION_STOP_WIRELESS_AWAKE) {
+            prefs.keepAwakeOnUsb = false
+            wirelessKeepAwake.release()
+            controller.syncKeepAwakeWithUsb(
+                keepAwakeOnUsb = false,
+                mode = prefs.keepAwakeMode,
+                usbAdbOverAc = false,
+            )
+            QuickSurfaceHelper.syncAllSurfaces(applicationContext)
+            updateNotificationIfNeeded()
+            if (!shouldRun(applicationContext)) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            return START_STICKY
+        }
+
+        if (intent?.action == ACTION_RESTORE_NOW) {
+            engine.restoreHeldState()
+            workerHandler?.post { syncWirelessKeepAwake() }
+            updateNotificationIfNeeded()
+            if (!shouldRun(applicationContext)) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            if (shouldRunAppGuard(applicationContext)) {
+                engine.invalidatePermissionCache()
+                scheduleImmediatePoll()
+            }
             return START_STICKY
         }
 
@@ -204,8 +307,11 @@ class AppWatcherService : Service() {
             return START_NOT_STICKY
         }
 
-        engine.invalidatePermissionCache()
-        scheduleImmediatePoll()
+        workerHandler?.post { syncWirelessKeepAwake() }
+        if (shouldRunAppGuard(applicationContext)) {
+            engine.invalidatePermissionCache()
+            scheduleImmediatePoll()
+        }
         return START_STICKY
     }
 
@@ -215,6 +321,13 @@ class AppWatcherService : Service() {
             activeInstance = null
             prefs.guardLog.record(GuardEvent.STOP)
         }
+        if (::wirelessKeepAwake.isInitialized) {
+            wirelessKeepAwake.release()
+        }
+        prefListener?.let { listener ->
+            runCatching { prefs.unregisterChangeListener(listener) }
+        }
+        prefListener = null
         settingsObserver?.let { observer ->
             gateway.unregisterObserver(observer)
         }
@@ -273,6 +386,69 @@ class AppWatcherService : Service() {
         )
     }
 
+    private fun syncWirelessKeepAwake() {
+        if (destroyed) return
+        val state = controller.readState()
+        val armed = prefs.keepAwakeOnUsb && !state.blockedByPolicy && controller.hasWritePermission()
+        val wirelessOn = state.supportsWirelessAdb && state.wirelessAdbEnabled
+        val interactive = detector.isScreenInteractive()
+        val holding = wirelessKeepAwake.sync(
+            armed = armed,
+            wirelessAdbEnabled = wirelessOn,
+            screenInteractive = interactive,
+            screenOffTimeoutMs = gateway.getScreenOffTimeoutMs(),
+        )
+        scheduleWirelessMaintenance(holding)
+        updateNotificationIfNeeded()
+        if (!shouldRun(applicationContext)) {
+            stopSelf()
+        }
+    }
+
+    private fun handleScreenOn() {
+        val state = controller.readState()
+        val armed = prefs.keepAwakeOnUsb && !state.blockedByPolicy && controller.hasWritePermission()
+        val wirelessOn = state.supportsWirelessAdb && state.wirelessAdbEnabled
+        val holding = wirelessKeepAwake.onScreenOn(
+            armed = armed,
+            wirelessAdbEnabled = wirelessOn,
+            screenOffTimeoutMs = gateway.getScreenOffTimeoutMs(),
+        )
+        scheduleWirelessMaintenance(holding)
+        if (shouldRunAppGuard(applicationContext)) {
+            scheduleImmediatePoll()
+        }
+    }
+
+    private fun handleWirelessActivity(activityAtMs: Long, nowMs: Long = System.currentTimeMillis()) {
+        if (destroyed || !prefs.keepAwakeOnUsb) return
+        val state = controller.readState()
+        val armed = !state.blockedByPolicy && controller.hasWritePermission()
+        val wirelessOn = state.supportsWirelessAdb && state.wirelessAdbEnabled
+        val holding = wirelessKeepAwake.onActivity(
+            armed = armed,
+            wirelessAdbEnabled = wirelessOn,
+            screenInteractive = detector.isScreenInteractive(),
+            screenOffTimeoutMs = gateway.getScreenOffTimeoutMs(),
+            activityAtMs = activityAtMs,
+            nowMs = nowMs,
+        )
+        scheduleWirelessMaintenance(holding)
+    }
+
+    private fun scheduleWirelessMaintenance(holding: Boolean) {
+        val handler = workerHandler ?: return
+        handler.removeCallbacks(wirelessIdleRunnable)
+        handler.removeCallbacks(wirelessActivityPollRunnable)
+        if (!holding || destroyed) return
+        wirelessKeepAwake.remainingTimeoutMs()?.let { delayMs ->
+            handler.postDelayed(wirelessIdleRunnable, delayMs)
+        }
+        if (!shouldRunAppGuard(applicationContext) && detector.hasUsageAccess()) {
+            handler.postDelayed(wirelessActivityPollRunnable, WIRELESS_ACTIVITY_POLL_MS)
+        }
+    }
+
     private fun startForegroundCompat(notification: Notification): Boolean {
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -311,9 +487,12 @@ class AppWatcherService : Service() {
         manager.createNotificationChannel(channel)
     }
 
+    private fun isWirelessKeepAwakeOnly(): Boolean =
+        prefs.heldRulePackage.isEmpty() && !(prefs.autoAppRulesEnabled && prefs.safeLaunchPackages.isNotEmpty())
+
     private fun currentNotificationSignature(): String {
         val localeTags = resources.configuration.locales.toLanguageTags()
-        return "${prefs.heldRulePackage}|${prefs.safeLaunchPackages.size}|${prefs.autoRestoreOnExit}|$localeTags"
+        return "${prefs.heldRulePackage}|${prefs.safeLaunchPackages.size}|${prefs.autoRestoreOnExit}|${isWirelessKeepAwakeOnly()}|$localeTags"
     }
 
     private fun updateNotificationIfNeeded() {
@@ -324,15 +503,17 @@ class AppWatcherService : Service() {
     }
 
     private fun buildNotification(): Notification {
+        val wirelessOnly = isWirelessKeepAwakeOnly()
         val (title, body) = resolveNotificationText(
             context = this,
             heldPkg = prefs.heldRulePackage,
             protectedCount = prefs.safeLaunchPackages.size,
             autoRestoreOnExit = prefs.autoRestoreOnExit,
+            wirelessKeepAwakeOnly = wirelessOnly,
         )
 
         val openAppIntent = Intent(applicationContext, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_OPEN_TAB, "shortcuts")
+            putExtra(MainActivity.EXTRA_OPEN_TAB, if (wirelessOnly) "home" else "shortcuts")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         val openPendingIntent = PendingIntent.getActivity(
@@ -343,11 +524,11 @@ class AppWatcherService : Service() {
         )
 
         val stopIntent = Intent(applicationContext, AppWatcherService::class.java).apply {
-            action = ACTION_STOP_WATCHER
+            action = if (wirelessOnly) ACTION_STOP_WIRELESS_AWAKE else ACTION_STOP_WATCHER
         }
         val stopPendingIntent = PendingIntent.getService(
             this,
-            1,
+            if (wirelessOnly) 3 else 1,
             stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -383,10 +564,13 @@ class AppWatcherService : Service() {
 
     companion object {
         const val ACTION_STOP_WATCHER = "io.github.xom11.vibedebug.ACTION_STOP_WATCHER"
+        const val ACTION_STOP_WIRELESS_AWAKE = "io.github.xom11.vibedebug.ACTION_STOP_WIRELESS_AWAKE"
         const val ACTION_RESTORE_NOW = "io.github.xom11.vibedebug.ACTION_RESTORE_NOW"
         const val NOTIFICATION_CHANNEL_ID = "vibe_debug_app_rules"
         const val NOTIFICATION_ID = 2001
         private const val MIN_POST_DELAY_MS = 5L
+        private const val WIRELESS_ACTIVITY_POLL_MS = 30_000L
+        private const val WIRELESS_QUERY_OVERLAP_MS = 2_000L
 
         @Volatile
         private var activeInstance: AppWatcherService? = null
@@ -395,7 +579,7 @@ class AppWatcherService : Service() {
         @Volatile
         private var pendingSafeLaunchAtMs: Long = 0L
 
-        fun shouldRun(context: Context): Boolean {
+        fun shouldRunAppGuard(context: Context): Boolean {
             val appContext = context.applicationContext ?: context
             val prefs = AppPreferences(appContext)
             if (!prefs.autoAppRulesEnabled || prefs.safeLaunchPackages.isEmpty()) return false
@@ -410,6 +594,19 @@ class AppWatcherService : Service() {
             prefs.guardLog.record(blocked, DebugFlags(state))
             return false
         }
+
+        fun shouldRunWirelessKeepAwake(context: Context): Boolean {
+            val appContext = context.applicationContext ?: context
+            val prefs = AppPreferences(appContext)
+            if (!prefs.keepAwakeOnUsb) return false
+            val controller = DevSettingsController(AndroidSettingsGateway(appContext))
+            if (!controller.hasWritePermission()) return false
+            val state = controller.readState()
+            return !state.blockedByPolicy && state.supportsWirelessAdb && state.wirelessAdbEnabled
+        }
+
+        fun shouldRun(context: Context): Boolean =
+            shouldRunAppGuard(context) || shouldRunWirelessKeepAwake(context)
 
         fun sync(context: Context) {
             val appContext = context.applicationContext ?: context
@@ -443,24 +640,32 @@ class AppWatcherService : Service() {
             heldPkg: String,
             protectedCount: Int,
             autoRestoreOnExit: Boolean,
+            wirelessKeepAwakeOnly: Boolean = false,
         ): Pair<String, String> {
-            return if (heldPkg.isNotEmpty()) {
-                val appCtx = context.applicationContext ?: context
-                val label = SafeLaunchHelper.getAppLabel(appCtx, heldPkg)
-                val title = context.getString(R.string.watcher_notif_holding_title, label)
-                val body = context.getString(
-                    if (autoRestoreOnExit) R.string.watcher_notif_holding_restore_body
-                    else R.string.watcher_notif_holding_stay_off_body
-                )
-                title to body
-            } else {
-                val title = context.resources.getQuantityString(
-                    R.plurals.watcher_notif_watching_title,
-                    protectedCount,
-                    protectedCount,
-                )
-                val body = context.getString(R.string.watcher_notif_watching_body)
-                title to body
+            return when {
+                heldPkg.isNotEmpty() -> {
+                    val appCtx = context.applicationContext ?: context
+                    val label = SafeLaunchHelper.getAppLabel(appCtx, heldPkg)
+                    val title = context.getString(R.string.watcher_notif_holding_title, label)
+                    val body = context.getString(
+                        if (autoRestoreOnExit) R.string.watcher_notif_holding_restore_body
+                        else R.string.watcher_notif_holding_stay_off_body
+                    )
+                    title to body
+                }
+                wirelessKeepAwakeOnly -> {
+                    context.getString(R.string.watcher_notif_wireless_awake_title) to
+                        context.getString(R.string.watcher_notif_wireless_awake_body)
+                }
+                else -> {
+                    val title = context.resources.getQuantityString(
+                        R.plurals.watcher_notif_watching_title,
+                        protectedCount,
+                        protectedCount,
+                    )
+                    val body = context.getString(R.string.watcher_notif_watching_body)
+                    title to body
+                }
             }
         }
     }

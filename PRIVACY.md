@@ -1,7 +1,7 @@
 # Privacy Policy — Vibe Debug (USB Debug Switch)
 
 **Effective date:** 2026-11-23  
-**Last updated:** 2026-12-21<br>
+**Last updated:** 2026-12-27<br>
 **Developer:** xom11 (<https://github.com/xom11>)  
 **Contact:** <https://github.com/xom11/vibe-debug/issues>  
 **License:** GPL-3.0-or-later  
@@ -14,8 +14,10 @@
 2. **Local-Only Settings Inspection & Control:**
    - Reading developer settings state (`development_settings_enabled`, `adb_enabled`, `adb_wifi_enabled`, `stay_on_while_plugged_in`) happens entirely on-device via Android `Settings.Global`.
    - `android.permission.WRITE_SECURE_SETTINGS` (optional, granted manually by the user via ADB or Shizuku) is used strictly to flip those local developer flags when you explicitly tap a toggle, Quick Settings tile, Home Screen widget, Clean Launch shortcut, when your configured local Auto-Off timer expires, or when your optional on-device per-app rules are active.
-3. **Optional On-Device Per-App Auto Watcher (`PACKAGE_USAGE_STATS` & `FOREGROUND_SERVICE_SPECIAL_USE`):**
-   - Disabled by default. Only when you explicitly enable *"Auto-turn off when opening apps"* and grant Usage Access does Vibe Debug check the current foreground package on-device (pausing automatically while the screen is off) so debugging turns off while your chosen strict apps are open and restores afterward.
+3. **Optional On-Device Per-App Auto Watcher & Wireless Keep-Awake (`PACKAGE_USAGE_STATS`, `WAKE_LOCK`, & `FOREGROUND_SERVICE_SPECIAL_USE`):**
+   - Both features are disabled by default and run strictly on-device with an ongoing notification and Stop action.
+   - Only when you explicitly enable *"Auto-turn off when opening apps"* and grant Usage Access does Vibe Debug check the current foreground package on-device (pausing automatically while the screen is off) so debugging turns off while your chosen strict apps are open and restores afterward.
+   - Only when you explicitly enable *"Keep screen awake while debugging"* while Wireless Debugging is active does Vibe Debug hold a bounded dim wake lock (`WAKE_LOCK`) that automatically releases on idle timeout, screen off, or when Wireless Debugging turns off.
    - Foreground checks never use `AccessibilityService`. The app does not save a history of foreground packages or activities.
    - The App Guard log is on by default and keeps up to 100 recent diagnostic events in private local storage: timestamps, service and permission status, and debugging switch changes including restoration. It does not record app names, screen contents, credentials, or exception messages. In *Shortcuts → App Guard log*, you can pause recording, clear the log, or copy it to the clipboard. Nothing is uploaded.
 4. **Installed App Visibility & On-Device Anti-Debug Scanning (`ACTION_MAIN` / `CATEGORY_LAUNCHER`):**
@@ -41,8 +43,10 @@
 2. **Kiểm tra & điều khiển hoàn toàn cục bộ trên máy:**
    - Việc đọc trạng thái `development_settings_enabled`, `adb_enabled`, `adb_wifi_enabled`, `stay_on_while_plugged_in` chỉ diễn ra cục bộ qua `Settings.Global`.
    - Quyền `android.permission.WRITE_SECURE_SETTINGS` (tuỳ chọn, do chính người dùng chủ động cấp qua ADB hoặc Shizuku) chỉ dùng để bật/tắt các cờ gỡ lỗi này khi bạn trực tiếp bấm nút trong ứng dụng, ô Cài đặt nhanh, Widget, lối tắt *Tắt gỡ lỗi & Mở app*, khi bộ hẹn giờ tự tắt hết hạn, hoặc khi bạn bật chế độ tự tắt theo ứng dụng.
-3. **Chế độ tự tắt gỡ lỗi theo ứng dụng (`PACKAGE_USAGE_STATS` & `FOREGROUND_SERVICE_SPECIAL_USE`):**
-   - Tắt mặc định. Chỉ khi bạn chủ động bật *"Tự động tắt khi mở app"* và cấp quyền Truy cập dữ liệu sử dụng, Vibe Debug mới kiểm tra cục bộ ứng dụng đang mở trên màn hình (tự nghỉ hoàn toàn khi tắt màn hình) để tắt gỡ lỗi khi vào app đã chọn và tự bật lại khi thoát.
+3. **Chế độ tự tắt gỡ lỗi theo ứng dụng & Giữ sáng khi Gỡ lỗi Wi-Fi (`PACKAGE_USAGE_STATS`, `WAKE_LOCK`, & `FOREGROUND_SERVICE_SPECIAL_USE`):**
+   - Cả hai tính năng đều tắt mặc định và chạy hoàn toàn trên máy với thông báo cố định kèm nút Dừng.
+   - Chỉ khi bạn chủ động bật *"Tự động tắt khi mở app"* và cấp quyền Truy cập dữ liệu sử dụng, Vibe Debug mới kiểm tra cục bộ ứng dụng đang mở trên màn hình (tự nghỉ hoàn toàn khi tắt màn hình) để tắt gỡ lỗi khi vào app đã chọn và tự bật lại khi thoát.
+   - Chỉ khi bạn chủ động bật *"Giữ sáng & không khoá khi đang gỡ lỗi"* trong lúc Gỡ lỗi Wi-Fi đang bật, Vibe Debug mới giữ khoá mờ màn hình có giới hạn thời gian (`WAKE_LOCK`) và tự động nhả khi hết phiên chờ, tắt màn hình hoặc tắt Gỡ lỗi Wi-Fi.
    - Không dùng `AccessibilityService`, không lưu lịch sử tên gói hoặc màn hình ứng dụng đã mở.
    - Nhật ký App Guard mặc định bật và lưu tối đa 100 sự kiện gần nhất trong vùng lưu trữ riêng trên máy: thời điểm, trạng thái dịch vụ và quyền, thay đổi cài đặt gỡ lỗi và khôi phục. Nhật ký không ghi tên app, nội dung màn hình, thông tin đăng nhập hay nội dung ngoại lệ. Bạn có thể tạm dừng ghi, xoá hoặc sao chép vào bộ nhớ tạm tại *Lối tắt → Nhật ký App Guard*. Không có dữ liệu nào được tải lên mạng.
 4. **Danh sách ứng dụng & quét nhận diện cục bộ (`ACTION_MAIN` / `CATEGORY_LAUNCHER`):**

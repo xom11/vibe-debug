@@ -48,8 +48,8 @@ android {
         applicationId = "io.github.xom11.vibedebug"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "2.3.5"
+        versionCode = 16
+        versionName = "2.3.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         vectorDrawables {

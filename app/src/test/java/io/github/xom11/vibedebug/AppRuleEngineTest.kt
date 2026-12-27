@@ -25,8 +25,10 @@ import io.github.xom11.vibedebug.data.SettingsKeys
 import io.github.xom11.vibedebug.data.UsbConnectionInspector
 import io.github.xom11.vibedebug.rules.AppRuleEngine
 import io.github.xom11.vibedebug.rules.AppWatcherService
+import io.github.xom11.vibedebug.rules.DimWakeLockHandle
 import io.github.xom11.vibedebug.rules.ForegroundAppDetector
 import io.github.xom11.vibedebug.rules.ForegroundEventsSnapshot
+import io.github.xom11.vibedebug.rules.WirelessKeepAwakeController
 import io.github.xom11.vibedebug.shortcut.SafeLaunchHelper
 import io.github.xom11.vibedebug.shortcut.SafeLaunchResult
 import org.junit.Assert.assertEquals
@@ -56,6 +58,7 @@ class AppRuleEngineTest {
         var keepAwake: Boolean = false,
         var blockedByPolicy: Boolean = false,
         var wifiEnabled: Boolean = true,
+        var screenOffTimeout: Int = 30_000,
     ) : SettingsGateway {
         override fun hasWriteSecureSettings(): Boolean = hasPermission
         override fun isDevOptionsEnabled(): Boolean = devOptions
@@ -64,6 +67,7 @@ class AppRuleEngineTest {
         override fun isKeepAwakeEnabled(): Boolean = keepAwake
         override fun isWifiEnabled(): Boolean = wifiEnabled
         override fun isDebuggingBlockedByPolicy(): Boolean = blockedByPolicy
+        override fun getScreenOffTimeoutMs(): Int = screenOffTimeout
 
         override fun putDevOptionsEnabled(enabled: Boolean): Boolean {
             if (!hasPermission) return false
@@ -1344,5 +1348,130 @@ class AppRuleEngineTest {
         assertFalse(gateway.devOptions)
         assertFalse(gateway.adb)
         assertEquals("com.vietinbank.ipay", prefs.heldRulePackage)
+    }
+
+    private class FakeDimWakeLockHandle : DimWakeLockHandle {
+        override var isHeld: Boolean = false
+        val acquiredTimeouts = mutableListOf<Long>()
+        var releaseCount = 0
+
+        override fun acquire(timeoutMs: Long) {
+            isHeld = true
+            acquiredTimeouts += timeoutMs
+        }
+
+        override fun release() {
+            if (isHeld) {
+                releaseCount++
+            }
+            isHeld = false
+        }
+    }
+
+    @Test
+    fun `WirelessKeepAwakeController acquires dim wake lock refreshes on activity and auto-releases when idle`() {
+        val lock = FakeDimWakeLockHandle()
+        val wireless = WirelessKeepAwakeController(lock)
+        val screenTimeout = 120_000 // 2 min (OnePlus 12R default)
+        val expectedIdle = WirelessKeepAwakeController.DEFAULT_IDLE_TIMEOUT_MS // 5 min
+
+        // Starts holding dim wake lock with bounded idle timeout while wireless debugging is ON.
+        assertTrue(wireless.sync(armed = true, wirelessAdbEnabled = true, screenInteractive = true, screenOffTimeoutMs = screenTimeout, nowMs = 10_000L))
+        assertTrue(lock.isHeld)
+        assertEquals(listOf(expectedIdle), lock.acquiredTimeouts)
+
+        // Rapid activity within REFRESH_DEBOUNCE_MS does not spam wake lock acquisitions.
+        assertTrue(wireless.onActivity(armed = true, wirelessAdbEnabled = true, screenInteractive = true, screenOffTimeoutMs = screenTimeout, activityAtMs = 20_000L, nowMs = 20_000L))
+        assertEquals(1, lock.acquiredTimeouts.size)
+
+        // Activity after debounce extends the deadline.
+        assertTrue(wireless.onActivity(armed = true, wirelessAdbEnabled = true, screenInteractive = true, screenOffTimeoutMs = screenTimeout, activityAtMs = 50_000L, nowMs = 50_000L))
+        assertEquals(2, lock.acquiredTimeouts.size)
+
+        // Before idle deadline, lock stays held.
+        assertTrue(wireless.onIdleTimeoutCheck(nowMs = 50_000L + expectedIdle - 1_000L))
+        assertTrue(lock.isHeld)
+
+        // Once session goes idle past deadline, dim wake lock releases so screen turns off automatically.
+        assertFalse(wireless.onIdleTimeoutCheck(nowMs = 50_000L + expectedIdle))
+        assertFalse(lock.isHeld)
+        assertEquals(1, lock.releaseCount)
+
+        // Re-syncing while still idle must NOT immediately re-acquire the lock.
+        assertFalse(wireless.sync(armed = true, wirelessAdbEnabled = true, screenInteractive = true, screenOffTimeoutMs = screenTimeout, nowMs = 50_000L + expectedIdle + 5_000L))
+        assertFalse(lock.isHeld)
+
+        // Screen off + next screen on (or new debugging session) arms a fresh hold.
+        wireless.onScreenOff()
+        assertTrue(wireless.onScreenOn(armed = true, wirelessAdbEnabled = true, screenOffTimeoutMs = screenTimeout, nowMs = 600_000L))
+        assertTrue(lock.isHeld)
+        assertEquals(3, lock.acquiredTimeouts.size)
+    }
+
+    @Test
+    fun `WirelessKeepAwakeController releases immediately when wireless debugging or keep-awake turns off or screen sleeps`() {
+        val lock = FakeDimWakeLockHandle()
+        val wireless = WirelessKeepAwakeController(lock)
+
+        assertTrue(wireless.sync(armed = true, wirelessAdbEnabled = true, screenInteractive = true, screenOffTimeoutMs = 60_000, nowMs = 1_000L))
+        assertTrue(lock.isHeld)
+
+        // Wireless debugging turned off -> immediate release.
+        assertFalse(wireless.sync(armed = true, wirelessAdbEnabled = false, screenInteractive = true, screenOffTimeoutMs = 60_000, nowMs = 2_000L))
+        assertFalse(lock.isHeld)
+
+        // Re-enable, then disarm keep-awake -> immediate release.
+        assertTrue(wireless.sync(armed = true, wirelessAdbEnabled = true, screenInteractive = true, screenOffTimeoutMs = 60_000, nowMs = 3_000L))
+        assertFalse(wireless.sync(armed = false, wirelessAdbEnabled = true, screenInteractive = true, screenOffTimeoutMs = 60_000, nowMs = 4_000L))
+        assertFalse(lock.isHeld)
+
+        // Re-enable, then manual screen off -> immediate release.
+        assertTrue(wireless.sync(armed = true, wirelessAdbEnabled = true, screenInteractive = true, screenOffTimeoutMs = 60_000, nowMs = 5_000L))
+        wireless.onScreenOff()
+        assertFalse(lock.isHeld)
+    }
+
+    @Test
+    fun `WirelessKeepAwakeController computeIdleTimeoutMs guarantees dim grace past screen timeout and caps at max`() {
+        assertEquals(WirelessKeepAwakeController.DEFAULT_IDLE_TIMEOUT_MS, WirelessKeepAwakeController.computeIdleTimeoutMs(30_000))
+        assertEquals(WirelessKeepAwakeController.DEFAULT_IDLE_TIMEOUT_MS, WirelessKeepAwakeController.computeIdleTimeoutMs(120_000))
+        assertEquals(8 * 60_000L, WirelessKeepAwakeController.computeIdleTimeoutMs(5 * 60_000))
+        assertEquals(WirelessKeepAwakeController.MAX_IDLE_TIMEOUT_MS, WirelessKeepAwakeController.computeIdleTimeoutMs(20 * 60_000))
+        // Corrupt / Int.MAX_VALUE timeout falls back safely instead of overflowing.
+        assertEquals(WirelessKeepAwakeController.DEFAULT_IDLE_TIMEOUT_MS, WirelessKeepAwakeController.computeIdleTimeoutMs(Int.MAX_VALUE))
+        assertEquals(WirelessKeepAwakeController.DEFAULT_IDLE_TIMEOUT_MS, WirelessKeepAwakeController.computeIdleTimeoutMs(-1))
+    }
+
+    @Test
+    fun `AppWatcherService runs for wireless keep-awake even when App Guard is off and releases lock when wireless turns off`() {
+        Shadows.shadowOf(context as Application).grantPermissions(Manifest.permission.WRITE_SECURE_SETTINGS)
+        Settings.Global.putInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1)
+        Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", 1)
+        Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 120_000)
+        prefs.autoAppRulesEnabled = false
+        prefs.safeLaunchPackages = emptyList()
+        prefs.keepAwakeOnUsb = true
+
+        assertFalse(AppWatcherService.shouldRunAppGuard(context))
+        assertTrue(AppWatcherService.shouldRunWirelessKeepAwake(context))
+        assertTrue(AppWatcherService.shouldRun(context))
+
+        val serviceController = Robolectric.buildService(AppWatcherService::class.java)
+        try {
+            val service = serviceController.create().startCommand(0, 0).get()
+            assertTrue(service.awaitWorkerIdleForTest())
+            assertTrue(service.wirelessKeepAwake.isHolding())
+            // Never mutates user's SCREEN_OFF_TIMEOUT.
+            assertEquals(120_000, Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT))
+
+            // Turning off wireless debugging releases the dim wake lock cleanly.
+            Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", 0)
+            serviceController.startCommand(0, 1)
+            assertTrue(service.awaitWorkerIdleForTest())
+            assertFalse(service.wirelessKeepAwake.isHolding())
+            assertFalse(AppWatcherService.shouldRun(context))
+        } finally {
+            serviceController.destroy()
+        }
     }
 }

@@ -434,6 +434,8 @@ class UsbDebugWidgetProvider : AppWidgetProvider() {
                     if (prefs.keepAwakeMode == KeepAwakeMode.USB_ONLY) R.string.usb_awake_sub_active_usb
                     else R.string.usb_awake_sub_active
                 )
+            privileged && state.wirelessAdbEnabled && prefs.keepAwakeOnUsb ->
+                context.getString(R.string.usb_awake_sub_active_wireless)
             privileged -> context.getString(R.string.widget_hub_sub_ready)
             !state.devOptionsEnabled -> context.getString(R.string.widget_sub_dev_unlock)
             else -> context.getString(R.string.widget_hub_sub_mode_a)
@@ -619,6 +621,7 @@ class WidgetToggleReceiver : BroadcastReceiver() {
                     mode = prefs.keepAwakeMode,
                     usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(appContext),
                 )
+                AppWatcherService.sync(appContext)
                 QuickSurfaceHelper.syncAllSurfaces(appContext)
             }
         }
@@ -635,15 +638,12 @@ class WidgetToggleReceiver : BroadcastReceiver() {
         val prefs = AppPreferences(appContext)
         val next = !prefs.keepAwakeOnUsb
         prefs.keepAwakeOnUsb = next
-        if (next) {
-            controller.syncKeepAwakeWithUsb(
-                keepAwakeOnUsb = true,
-                mode = prefs.keepAwakeMode,
-                usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(appContext),
-            )
-        } else {
-            controller.setKeepAwake(false)
-        }
+        controller.syncKeepAwakeWithUsb(
+            keepAwakeOnUsb = next,
+            mode = prefs.keepAwakeMode,
+            usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(appContext),
+        )
+        AppWatcherService.sync(appContext)
         QuickSurfaceHelper.syncAllSurfaces(appContext)
     }
 
@@ -686,9 +686,11 @@ class WidgetToggleReceiver : BroadcastReceiver() {
             QuickSurfaceHelper.syncAllSurfaces(appContext)
             return
         }
-        AppPreferences(appContext).clearRuleHold()
+        val prefs = AppPreferences(appContext)
+        prefs.clearRuleHold()
         if (state.wirelessAdbEnabled) {
             controller.setWirelessDebugging(false)
+            syncKeepAwake(appContext, controller, prefs)
             QuickSurfaceHelper.syncAllSurfaces(appContext)
             return
         }
@@ -698,12 +700,14 @@ class WidgetToggleReceiver : BroadcastReceiver() {
                 QuickSurfaceHelper.showMainToast(appContext, R.string.wireless_err_need_wifi)
             }
             WirelessSwitchResult.UPDATED -> {
+                syncKeepAwake(appContext, controller, prefs)
                 QuickSurfaceHelper.syncAllSurfaces(appContext)
                 val pendingResult = runCatching { goAsync() }.getOrNull()
                 Handler(Looper.getMainLooper()).postDelayed(
                     {
                         try {
                             if (!controller.readState().wirelessAdbEnabled) {
+                                syncKeepAwake(appContext, controller, prefs)
                                 QuickSurfaceHelper.syncAllSurfaces(appContext)
                                 QuickSurfaceHelper.showMainToast(appContext, R.string.wireless_err_need_wifi)
                             }
@@ -716,5 +720,14 @@ class WidgetToggleReceiver : BroadcastReceiver() {
             }
             WirelessSwitchResult.UNAVAILABLE -> QuickSurfaceHelper.syncAllSurfaces(appContext)
         }
+    }
+
+    private fun syncKeepAwake(context: Context, controller: DevSettingsController, prefs: AppPreferences) {
+        controller.syncKeepAwakeWithUsb(
+            keepAwakeOnUsb = prefs.keepAwakeOnUsb,
+            mode = prefs.keepAwakeMode,
+            usbAdbOverAc = AppWatcherService.isUsbAdbOverAcActive(context),
+        )
+        AppWatcherService.sync(context)
     }
 }
